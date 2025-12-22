@@ -1,4 +1,4 @@
-PROJECT := orbiter
+PROJECT := trinity
 
 # use silver import through make
 ifeq ($(strip $(IMPORT)),)
