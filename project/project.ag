@@ -1,0 +1,153 @@
+
+import <stdio.h>
+import <stdlib.h>
+
+func orbiter_root [] -> path
+    file : path [ __FILE__ ]
+    return file.parent_dir[].parent_dir[]
+
+func orbiter_tag [ name: string ] -> string
+    tag : '{share_name}'
+    if [ tag == 'project' ] return name
+    prefix : tag.mid[ 0, tag.count - 7 ]
+    return '{prefix}{name}'
+
+func project_tag [ name: string ] -> string
+    src : local_module_file[ name ]
+    if [ '{src}'.starts_with[ '{orbiter_root[]}/' ] ]
+        return orbiter_tag[ name ]
+    if [ featured_project[ name ] ] return 'ar-visions-{name}'
+    return 'silver-{name}'
+
+func silver_tree [] -> path
+    home : getenv[ 'SILVER' ]
+    if [ home ] return path [ home ]
+    base : path.path_install[]
+    if [ base ] return base.absolute[].parent_dir[].parent_dir[]
+    return path.path_startup[]
+
+class FeaturedProject
+    public repo  : string
+    public group : string
+    public apps  : vec string
+    public arch  : string
+    public service : bool
+
+    public func checkout [] -> path
+        return path '{silver_tree[]}/checkout/ar-visions/{repo}'
+
+    public func directory [] -> path
+        dst : checkout[]
+        if [ dst.is_dir[] ] return dst.absolute[]
+        peer : path '{orbiter_root[].parent_dir[]}/{repo}'
+        if [ peer.is_dir[] ] return peer
+        return dst
+
+    public func target [ name: string ] -> string
+        return 'ar-visions:{repo}:{name}'
+
+# The catalog is available before any download.
+func featured_projects [] -> vec FeaturedProject
+    return vec FeaturedProject [] [
+        FeaturedProject [ repo: 'earth', group: 'simulation',
+            apps: [ 'earth_terrain', 'woody' ] ],
+        FeaturedProject [ repo: 'earth', group: 'simulation',
+            apps: [ 'launch' ], arch: 'x64' ],
+        FeaturedProject [ repo: 'emulation', group: 'games',
+            apps: [ 'knes', 'asnes', 'rgen', 'tg16', 'psx', 'n64' ] ],
+        FeaturedProject [ repo: 'hyperspace', group: 'developer',
+            apps: [ 'hyperspace' ], service: true ] ]
+
+func featured_project [ name: string ] -> FeaturedProject
+    for [ proj: FeaturedProject ] in featured_projects[]
+        if [ proj.apps.contains[ name ] ] return proj
+    return null
+
+# The other projects link back to ../orbiter.
+func link_orbiter [] -> bool
+    root : orbiter_root[]
+    dest : path '{silver_tree[]}/checkout/ar-visions/orbiter'
+    if [ dest.is_dir[] ] return true
+    dest.parent_dir[].make_dir[]
+    return root.create_symlink[ dest ] || dest.is_dir[]
+
+func featured_command [ proj: FeaturedProject, name: string,
+                        flags: string ] -> string
+    if [ !link_orbiter[] ] return null
+    base : orbiter_root[].parent_dir[].shell_escape[]
+    bin : path '{path.path_install[]}/bin/silver'
+    arg : proj.target[ name ]
+    return 'cd {base} && {bin.shell_escape[]} --build{flags} {arg}'
+
+func local_module_file [ name: string ] -> path
+    local_dir : path.path_startup[]
+    file : path '{local_dir}/{name}/{name}.ag'
+    if [ file.exists[] ] return file
+    own : path '{orbiter_root[]}/{name}/{name}.ag'
+    if [ own.exists[] ] return own
+    extra : path '{orbiter_root[]}/featured/{name}/{name}.ag'
+    if [ extra.exists[] ] return extra
+    src : path '{silver_tree[]}/{name}/{name}.ag'
+    if [ src.exists[] ] return src
+    proj : featured_project[ name ]
+    if [ proj ] return path '{proj.directory[]}/{name}/{name}.ag'
+    return file
+
+# Silver records the entry file before the imported files.
+func installed_source [ tag: string ] -> path
+    file : path '{path.path_install[]}/build/{tag}.source'
+    if [ !file.exists[] ] return null
+    rows : string file.load[ typeid[ string ], null ]
+    if [ !rows || !rows.count ] return null
+    end : rows.index_of[ '\n' ]
+    src : path [ (end < 0) ? rows : rows.mid[ 0, end ] ]
+    if [ src.exists[] ] return src
+    return null
+
+func module_file_at [ name: string ] -> path
+    file : local_module_file[ name ]
+    if [ file.exists[] ] return file
+    plain : installed_source[ name ]
+    if [ plain ] return plain
+    exports : path '{path.path_install[]}/export'
+    entries : exports.ls[ null, false ]
+    if [ entries ]
+        for [ f: path ] in entries
+            if [ !f.filename[].ends_with[ '-{name}.agi' ] ] continue
+            src : installed_source[ f.stem[] ]
+            if [ src && src.stem[] == name ] return src
+    return file
+
+# A previous install can still list a moved module.
+func export_current [ tag: string, src: path ] -> bool
+    name : '{src}'
+    if [ !name.starts_with[ '{orbiter_root[]}/' ]
+        && !featured_project[ src.stem[] ] ] return true
+    file : path '{path.path_install[]}/build/{tag}.source'
+    if [ !file.exists[] ] return true
+    list : string [ file.load[ typeid[ string ], null ] ]
+    if [ !list || list.count == 0 ] return true
+    return list == '{src}' || list.starts_with[ '{src}\n' ]
+
+class Project
+    public name     : string
+
+    public root     : path
+
+    public product  : path
+
+    public build    : vec token
+
+    public deps     : vec token
+
+    public run      : vec token
+
+    public cwd      : path
+
+    public files    : vec token
+
+class ConsoleInstance
+    public name : string
+    public kind : string
+
+    public run  : vec token

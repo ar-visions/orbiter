@@ -77,7 +77,8 @@ hyperspace/share/textures/head/*.png
 .gitignore
 ref
 pluto-tiles
-packages# orbiter-os build output: 1GB initramfs + serial log (never commit)
+packages
+# Local OS image and logs
 orbiter-os/
 # silver build caches
 */.silver2/
@@ -114,6 +115,11 @@ scenes/textures/jupiter-color.png
 scenes/textures/saturn-color.png
 scenes/textures/titan-color.png
 !features/data/greeting.txt
+!writer/fonts/OFL.txt
+!aura/wpewebkit/**/*.txt
+!aura/glib-networking/meson_options.txt
+!featured/android/apigen/*.txt
+!featured/android/art_standalone/Makefile
 
 # screenshots for the agent (orbiter snap_window)
 /tmp/
