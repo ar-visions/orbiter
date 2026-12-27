@@ -7,9 +7,7 @@
 // program) or serves: ['<args>'] (its app, with no window).
 //   service <name> enable | disable  (the switch alone)
 //   service <name> run | end         (now alone, the switch kept)
-// start and stop are kept: an enabled service starts at boot. A
-// provider (its export says provides:) runs only while an app
-// senses it: never at boot, and it ends itself with no one left
+// Only desktop providers wait for a client.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +25,22 @@
 static char install[PATH_MAX];
 // the last record line_of read gives to apps that sense it
 static int line_sensed;
+static int embedded;
+
+static int no_shell(void) {
+    FILE* f = fopen("/proc/cmdline", "r");
+    if (!f) return 0;
+    char word[4096];
+    int found = 0;
+    while (fscanf(f, "%4095s", word) == 1) {
+        if (!strcmp(word, "orbiter.shell=none")) {
+            found = 1;
+            break;
+        }
+    }
+    fclose(f);
+    return found;
+}
 
 // silver's install: beside this program, else SILVER_INSTALL, else
 // where orbiter-os keeps it
@@ -154,7 +168,7 @@ static int line_of(const char* name, char* out, size_t n) {
         char* t = load(p);
         if (!t) continue;
         char w[1024];
-        line_sensed = agi_word(t, "provides:", w, sizeof(w));
+        line_sensed = !embedded && agi_word(t, "provides:", w, sizeof(w));
         if (agi_word(t, "daemon:", w, sizeof(w))) {
             snprintf(out, n, "%s", w);
             found = 1;
@@ -293,6 +307,7 @@ static int start(const char* name) {
             setenv("XDG_RUNTIME_DIR", ur, 1);
         // a provider: it ends itself once no app senses it
         if (sensed) setenv("SILVER_SENSED", "1", 1);
+        else unsetenv("SILVER_SENSED");
         char cmd[2200];
         snprintf(cmd, sizeof(cmd), "exec %s", ln);
         execl("/bin/sh", "sh", "-c", cmd, (char*)NULL);
@@ -341,6 +356,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "service: no silver install found\n");
         return 1;
     }
+    embedded = no_shell();
     static char all[256][128];
     if (argc == 2 && !strcmp(argv[1], "--status-all")) {
         int k = names(all, 256);

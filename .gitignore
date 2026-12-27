@@ -1,6 +1,7 @@
 *
 !*/
 !*.*
+!/Makefile
 import
 install
 dbg.cmd

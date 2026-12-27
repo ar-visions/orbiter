@@ -18,7 +18,13 @@ The embedded installer builds Hyperspace even on a fresh install.
 The full desktop installer rebuilds the external apps you have
 already installed.
 
-To build individual apps or the browser, run these commands here.
+Run `make` here to build Orbiter. It uses `../silver`, cloning Silver
+and building the compiler if needed. To use an existing Silver tree,
+run `make SILVER=/path/to/silver`. Use `make silver` to prepare just
+the compiler. The Makefile discovers other top-level modules by
+name. Use `make console` for one or `make all` for every module.
+
+With `silver` on your PATH, you can build individual apps here.
 
 ```sh
 silver --build speech
@@ -37,14 +43,14 @@ The avatar reads `aeon/flower888` and `fmodel` together. The generated
 
 ## Build and run
 
-With Silver installed and `silver` on your PATH, run these commands
-from this directory. Build the scenes once to register their
-names and thumbnails in Silver's shared install. The scene builds
-can download maps on the first run.
+After `make`, build the scenes once to register their names and
+thumbnails. The scene builds can download maps on the first run.
+These commands use the peer compiler or the tree named by `SILVER`
+for this shell.
 
 ```sh
+PATH="${SILVER:-../silver}/install/bin:$PATH"
 sh support/build-scenes.sh
-silver --build orbiter
 silver orbiter
 ```
 

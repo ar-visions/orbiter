@@ -19,12 +19,41 @@ shares() {
         for item in "$tag" "$name"; do
             [ -d "$share/$item" ] || continue
             printf '%s\n' "$item"
+            [ "$mode" != shares ] || [ -z "$filter" ] || break
         done
     done
 }
 
+# Copy only the libraries used by the chosen ARM launchers.
+embedded_lib() (
+    lib=$1
+    [ ! -e "$filter/$lib" ] || exit 0
+    tag=${lib#lib}
+    tag=${tag%.so}
+    cp -a "$build/$lib" "$build/$tag.product" \
+        "$build/$tag.source" "$filter/"
+    needed=$("$share/../bin/llvm-readelf" --needed-libs "$build/$lib")
+    for dep in $needed; do
+        case "$dep" in
+            lib*.so)
+                if [ -f "$build/$dep" ]; then
+                    embedded_lib "$dep"
+                fi ;;
+        esac
+    done
+)
+
 case "$mode" in
-    shares) shares "$filter" | sort -u ;;
+    embedded)
+        shift 5
+        for tag in "$@"; do
+            name=$(head -n 1 "$build/$tag.source")
+            cp -a "$build/$(basename "$name" .ag)" "$filter/"
+            embedded_lib "lib$tag.so"
+        done ;;
+    shares)
+        build=${6:-$build}
+        shares "$filter" | sort -u ;;
     sources)
         # Share links on the phone keep their absolute targets.
         {

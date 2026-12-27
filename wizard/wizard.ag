@@ -2889,7 +2889,7 @@ element InstallWizard
             el [ ub && ub.kview == 'build' ]
                 title = 'Build a kernel'
                 note  = 'The hardware it is for and the kernel.'
-            t[ 'bootstrap' ] = Bootstrap [
+            t[ 'bootstrap' ] = Bootstrap [ dry_run: dry_run,
                 area: Region [ 'l1.4 t{top} r1.4 h14.15' ] ]
         el [ page == 1 ]
             title = 'Device Support'
