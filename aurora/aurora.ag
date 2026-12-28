@@ -411,6 +411,7 @@ Backdrop AuroraNight
         if [ last_us > 0 ] dt = f32[ now - last_us ] / 1000000.0
         if [ dt > 0.1 ] dt = 0.1
         last_us = now
+        if [ !steer ] dt *= w.time_scale
         seconds += dt
         if [ !steer ] yaw += dt * 0.01
         aspect : f32 [ (ux.height > 0)

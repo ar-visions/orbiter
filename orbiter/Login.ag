@@ -24,7 +24,7 @@ Control Login
     # the chosen card's password: a secret field under the cards
     public func render [] -> Elements
         t : Elements []
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ !orb || orb.login_sel < 0 || fw <= 0.0 ] return t
         t['login_pass'] = LoginPass [ label: 'password',
             area: Region [ 'l{fx}px t{fy}px w{fw}px h{fh}px' ] ]
@@ -55,7 +55,7 @@ Control Login
     func on_release [ ev: Event ]
         was : i32 [ press_i ]
         press_i = -1
-        orb : cast orbiter [ ux.app_object ]
+        orb : orb_of[ ux ]
         i : i32 [ card_at[ ev.mouse.pos.x, ev.mouse.pos.y ] ]
         if [ !orb || i < 0 || i != was ] return
         if [ i != orb.login_sel ]
@@ -69,7 +69,7 @@ Control Login
 
     public func draw [ w: Window ]
         if [ w.draw_stage != CanvasType.screen || !bounds ] return
-        orb : cast orbiter [ ux.app_object ]
+        orb : orb_of[ ux ]
         if [ !orb || !orb.login_users ] return
         n : i32 [ orb.login_users.count ]
         if [ n == 0 ] return
@@ -173,12 +173,12 @@ element LoginPass
 
     func on_key [ ev: Event ]
         field_key[ a, ev ]
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ orb ] orb.login_edit[ a, ev ]
         ev.no_default = true
 
     func on_char [ ev: Event ]
         field_char[ a, ev ]
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ orb ] orb.login_edit[ a, ev ]
         ev.no_default = true

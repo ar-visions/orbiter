@@ -198,7 +198,7 @@ func bake_flow [ w: i32, h: i32, out: path ]
     im.png[ out ]
 
 ModelViewProject StormShader
-    # x flow time, y aspect, z real seconds
+    # x flow, y aspect, z seconds, w pitch in radians
     mutable clock : vec4f
     attrib swirls : LayoutBinding [ type:typeid[ StormSurface ],
                                     id: StormSurface.swirls, count:1,
@@ -303,6 +303,11 @@ ModelViewProject StormShader
         if (ubo.clock.y > want) q.y = 0.5 + (q.y - 0.5) * want
                                       / ubo.clock.y;
         else q.x = 0.5 + (q.x - 0.5) * ubo.clock.y / want;
+        // Tilt the camera while keeping the vortex fixed.
+        float cp = cos(ubo.clock.w), sp = sin(ubo.clock.w);
+        vec2 plane = (q - 0.5) * size / 1756.0;
+        q = 0.5 + 1756.0 * vec2(plane.x, plane.y * cp - sp)
+                  / ((cp + plane.y * sp) * size);
         // the ray against the deck and the top of the air, radii
         const float high = 1.0108;
         const float air = 0.002;
@@ -471,6 +476,7 @@ ModelViewProject StormShader
 
 Backdrop NeptuneStorm
     # the settings it uses
+    public [ Live ] angle   : ViewAngle [ ViewAngle.flat ]
     public [ Live ] speed   : BackdropSpeed [ BackdropSpeed.slow ]
     frost : true
     # its speed paces the window
@@ -538,7 +544,8 @@ Backdrop NeptuneStorm
         if [ spark > 3000.0 ] spark -= 3000.0
         aspect : f32 [ (ux.height > 0)
                        ? f32[ ux.width ] / f32[ ux.height ] : 1.7778 ]
-        shader.clock = vec4f [ flow, aspect, spark, 0.0 ]
+        shader.clock = vec4f [ flow, aspect, spark,
+                              storm_pitch[ angle ] ]
 
 # frames at chosen flow times, into STORM_SHOTS (a folder)
 expect func t_storm_frames [] -> bool

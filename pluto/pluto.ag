@@ -437,6 +437,7 @@ func pluto_globe_bake [] -> bool
                 nd[ o + 2 ] = u8[ (qz / ql * 0.5 + 0.5) * 255.0 ]
                 nd[ o + 3 ] = 255
         log 'pluto: globe face {names[ f ]} laid'
+    cp.parent_dir[].make_dir[]
     ci.png[ cp ]
     ni.png[ np_ ]
     log 'pluto: globe maps baked -> {cp}'
@@ -730,8 +731,8 @@ Backdrop Pluto
         aspect : f32 [
             (ux.height > 0) ? f32[ ux.width ] / f32[ ux.height ]
             : 1.7778 ]
-        e_t : f32 [ (vantage == OrbitView.high) ? 2.4 :
-                    (vantage == OrbitView.far)  ? 3.6 : 5.6 ]
+        e_t : f32 [ (vantage == OrbitView.high) ? 8.0 :
+                    (vantage == OrbitView.far) ? 12.0 : 18.0 ]
         if [ e_cur == 0.0 ] e_cur = e_t
         e_cur = filter_n[ e_cur, e_t, 0.08, ux.frame_factor ]
         p_t : f32 [ (angle == ViewAngle.flat)   ? 0.0 :
@@ -747,7 +748,7 @@ Backdrop Pluto
                        e_cur * cos[ pl ] ]
         _tgt : vec3f [ 0.0, 0.0, 0.0 ]
         _up  : vec3f [ 0.0, -1.0, 0.0 ]
-        _proj : mat4f.perspective[ radians[ 55.0 ], aspect, 0.01, 90.0 ]
+        _proj : globe_projection[ 24.0, aspect ]
         _view : mat4f.look_at[ _eye, _tgt, _up ]
         # pluto turns once in 6.4 days, backward; its axis 120
         # degrees over
@@ -879,8 +880,7 @@ Backdrop Pluto
 # the pictures for orbiter's scene picker
 export func pluto_thumbs []
     names : vec string [] [ 'Pluto' ]
-    dir   : path '../{share_name}/thumbs'
-    scene_thumbs_for[ names, dir ]
+    scene_thumbs_for[ names, share_name ]
 
 # PLUTO_SHOTS writes the target frame at its target size
 expect func t_pluto_frames [] -> bool

@@ -261,6 +261,7 @@ class NavHost
     func open_file [ p: path ] return
     # the list shown as a grid (true) or rows: kept by the host
     func view_icons [ on: bool ] return
+    func request_project [ key: string ] -> bool [ false ]
     # in a new tab; false when the host has none
     func open_file_tab [ p: path ] -> bool [ false ]
     func open_line [ p: path, line: i32 ] return
@@ -414,6 +415,7 @@ class Navigator
     # checkouts in flight, by owner/name
     public repo_clones   : map RepoClone [string]
     public side_projects : vec string
+    public side_base     : string
     public side_scan_ms  : i64
     # the selected user: narrows the projects; browsing keeps it
     public side_user     : string
@@ -1536,10 +1538,9 @@ class Navigator
         repo_users.push[ user ]
         host.saved*[]
 
-    # the checkouts under the source root, by key: ours flat (name),
-    # other users' one level down (user/name). rescanned a few times a
-    # minute
+    # Projects are direct children of the source root.
     func side_projects_of [] -> vec string
+        if [ side_base ] return side_projects
         now : i64 [ epoch_millis[] ]
         if [ side_projects && now - side_scan_ms < 5000 ]
             return side_projects
@@ -1548,27 +1549,10 @@ class Navigator
         base : path src_root_of[]
         entries : base.ls[ null, false ]
         if [ entries ]
-            for [ i: i32 0, i < entries.count, i += 1 ]
-                e : path entries[i]
-                if [ !e.is_dir[] ] continue
-                ix_ : path '{e}/.git/index'
-                if [ ix_.exists[] ]
-                    fn_ : string e.filename[]
-                    out.push[ fn_ ]
-                    continue
-                # a user folder: its checkouts, as user/name
-                un : string e.filename[]
-                if [ un.count > 0 && un.chars[0] == 46 ] continue
-                subs : e.ls[ null, false ]
-                if [ !subs ] continue
-                for [ j: i32 0, j < subs.count, j += 1 ]
-                    se : path subs[j]
-                    if [ !se.is_dir[] ] continue
-                    sx_ : path '{se}/.git/index'
-                    if [ !sx_.exists[] ] continue
-                    sn_ : string se.filename[]
-                    key_ : string '{un}/{sn_}'
-                    out.push[ key_ ]
+            for [ entry: path ] in entries
+                if [ !entry.is_dir[] ] continue
+                marker : path '{entry}/.git/index'
+                if [ marker.exists[] ] out.push[ entry.filename[] ]
         # by name: a directory listing comes in no order (selection into
         # a fresh list; the names are few)
         n_ : i32 [ out.count ]
@@ -1632,8 +1616,12 @@ class Navigator
             find_text = (side_user && side_user.count > 0) ? '{side_user}:' : ''
         el
             side_off  = ''
-            nav_root  = rd_
             find_text = ''
+            if [ side_base && !rd_.is_dir[]
+                 && host.request_project*[ key ] ]
+                host.focus_title*[ find_text ]
+                return
+            nav_root = rd_
         host.focus_title*[ find_text ]
         host.research*[]
 
@@ -1722,6 +1710,7 @@ class Navigator
     # was launched in, never a setting shared between launches. ours sit
     # flat there (<src>/<name>); other users' under <src>/<user>/<name>
     func src_root_of [] -> path
+        if [ side_base ] return path [ side_base ]
         pr_ : path project
         return pr_.directory[]
 
@@ -1765,6 +1754,7 @@ class Navigator
         return path '{base}/{key}'
 
     func repo_local [ key: string ] -> bool
+        if [ side_base && side_projects.contains[ key ] ] return true
         d_ : path repo_dir[ key ]
         i_ : path '{d_}/.git/index'
         return i_.exists[]
@@ -2344,6 +2334,9 @@ NavHost NavApp
         ring_text[ sl, 0, i32[ HM.navline ], line ]
         return true
 
+    func request_project [ key: string ] -> bool
+        return post[ 'project {key}' ]
+
     # a program of its own, out of this one's session
     func launch [ ln: string ]
         run : command { setsid -f {ln} > /dev/null 2>&1 }
@@ -2353,20 +2346,21 @@ NavHost NavApp
     # a file: the app that claims its type, else orbiter (source,
     # text, anything)
     func launch_for [ p: path ]
-        md : string nav_app_for[ p ]
+        md : string (p.ext[] == 'ag') ? null : nav_app_for[ p ]
         bn : string (md) ? md : 'orbiter'
-        launch[ '{nav_install[]}/bin/{bn} "{p}"' ]
+        exe : path '{nav_install[]}/bin/{bn}'
+        launch[ '{exe.shell_escape[]} {p.shell_escape[]}' ]
 
     func open_file [ p: path ]
         if [ !post[ 'open {p}' ] ] launch_for[ p ]
     func open_line [ p: path, line: i32 ]
         if [ !post[ 'line {line} {p}' ] ] launch_for[ p ]
-    # a module: its app when built, else its source in orbiter
+    # Orbiter runs a folder and edits a file.
     func open_module [ mp: path ]
         if [ post[ 'module {mp}' ] ] return
-        bin : path '{nav_install[]}/bin/{mp.stem[]}'
-        if [ bin.exists[] ] launch[ '"{bin}"' ]
-        el launch[ '{nav_install[]}/bin/orbiter "{mp}"' ]
+        exe : path '{nav_install[]}/bin/orbiter'
+        dir : mp.parent_dir[]
+        launch[ '{exe.shell_escape[]} {dir.shell_escape[]}' ]
     func open_url [ url: string ]
         if [ !post[ 'url {url}' ] ]
             launch[ '{nav_install[]}/bin/aura "{url}"' ]
@@ -2411,6 +2405,10 @@ element navigator : trinity
     default [ Launch, Live ] folder : string
     # the typed filter, set by the host from its own bar
     public  [ Live ] find : string
+    # Orbiter can see projects outside the app's view.
+    public  [ Live ] projects : string
+    intern  projects_seen : string
+    intern  projects_at : i64
     public  [ StatePersist ] pins         : vec string
     public  [ StatePersist ] favorites    : vec string
     public  [ StatePersist ] repo_users   : vec string
@@ -2476,6 +2474,20 @@ element navigator : trinity
         if [ !n ] return
         host.list   = (elements) ? elements[ 'list' ] : null
         n.pump[ w ]
+        if [ host_slot[] > 0 ]
+            now : epoch_millis[]
+            if [ !projects_at || now - projects_at >= 5000 ]
+                projects_at = now
+                ring_text[ host_slot[], 0, i32[ HM.navline ],
+                    'projects' ]
+        if [ projects && projects != projects_seen ]
+            projects_seen = projects
+            rows : projects.split[ '\n' ]
+            n.side_base = rows[0]
+            n.side_projects = vec string []
+            for [ i: i32 1, i < rows.count, i += 1 ]
+                if [ rows[i].count ] n.side_projects.push[ rows[i] ]
+            host.changed[]
         # its folder: the host's title bar shows it as its path
         rs : string (n.nav_root) ? '{n.nav_root.absolute[]}' : ''
         if [ rs.count > 0 && (!root_told || rs != root_told) ]

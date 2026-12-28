@@ -1,62 +1,93 @@
 # Orbiter
 
-Orbiter is a desktop shell and editor built with Silver and Trinity.
-This repository contains the Orbiter modules and their support scripts.
-Silver supplies the compiler and shared libraries.
+Orbiter is a desktop shell built with [Silver](https://github.com/ar-visions/silver)
+and Trinity. One desktop groups apps by what you use them for.
+Each app can open a drawer of its own. Choose **Steam** under **games**
+and your installed games appear in the next row. Pick a game there
+or keep browsing the desktop.
 
-The desktop apps, browser and renderer live here. Featured lists
-apps from Earth, Emulation and Hyperspace alongside the folders in
-`featured/`. All of them use Silver’s existing installation.
+![Steam’s library open on the Orbiter desktop above Valles Marineris on Mars](docs/images/steam.webp)
 
-When you build one of those apps, Silver uses the project under
-`checkout/ar-visions/` in the Silver tree. If that path is missing,
-Silver links a sibling project there when available. Otherwise it
-checks out the project there. Orbiter also links itself into that
-directory so Hyperspace can import Tray.
+[Desktop](docs/desktop.md) · [Navigator](docs/navigator.md) · [Windows and tools](docs/workspace.md) · [Scenes](docs/scenes.md) · [Devices](docs/system.md) · [Build](#build-and-run)
 
-The embedded installer builds Hyperspace even on a fresh install.
-The full desktop installer rebuilds the external apps you have
-already installed.
+## The same icons open settings
 
-Run `make` here to build Orbiter. It uses `../silver`, cloning Silver
-and building the compiler if needed. To use an existing Silver tree,
-run `make SILVER=/path/to/silver`. Use `make silver` to prepare just
-the compiler. The Makefile discovers other top-level modules by
-name. Use `make console` for one or `make all` for every module.
+Select the Orbiter symbol in the upper left. The icons turn blue and
+stay in place. Now select **Steam**. Where you saw games, you’ll find
+the switch that starts the client with the desktop. Select the
+Orbiter symbol again to go back to launching apps.
 
-With `silver` on your PATH, you can build individual apps here.
+![Steam’s service switch in the blue Apps view](docs/images/service.webp)
 
-```sh
-silver --build speech
-silver --build console
-silver --build markdown
-silver --build aura
-silver --build featured/ubuntu
-```
+The app decides what belongs in its drawer. **Aura** lists bookmarks.
+**Screenshots** lists pictures and recordings. **Ubuntu** and
+**Windows** can show programs from other installations on your
+drives. What you can launch depends on the installed modules and
+the software they find.
 
-[Speech](speech/speech.ag) downloads Kokoro for text to speech and
-Whisper for dictation. The models go in Silver’s shared
-`install/models/` folder. Orbiter, Keyboard and Star Reader import Speech.
+## From a folder to a workspace
 
-The avatar reads `aeon/flower888` and `fmodel` together. The generated
-`orbiter-os/` tree stays local.
+Press **Ctrl+Space** to open [Navigator](docs/navigator.md). Type part
+of a filename, choose a result and press **Enter**. Drag a folder to
+**favorites** to keep it handy. In a Git checkout you can
+[compare revisions, select changed files and prepare a commit](docs/navigator.md#review-changes-in-git).
+
+Here the notes are open on the right. Dragging the title along the
+top bar made room for **Console** on the left. The schedule and the
+notes can stay in view together. Drag a title down to give that
+window its own place on the desktop.
+
+![A schedule in Console beside the observing notes, with Moon highlighted](docs/images/split.webp)
+
+For an app built from source, **Show IDE** brings the module’s code,
+output and debugger into its window. The [window guide](docs/workspace.md)
+walks through the same workspace with Console’s source open.
+
+## Choose a scene
+
+Open **Orbiter → Scenes**, choose **Jupiter** and open **settings**.
+Set **stage** to **clear**. Under **vantage**, choose **close** for
+the whole planet or **orbit** for a pass over the clouds.
+
+| Close | Orbit |
+| --- | --- |
+| [![Jupiter’s full disk, with the Great Red Spot below the equator](docs/images/jupiter.webp)](docs/images/jupiter.webp) | [![Jupiter’s cloud belts curving away toward the horizon](docs/images/orbit.webp)](docs/images/orbit.webp) |
+
+The five choices in Jupiter’s drawer come straight from its Silver
+[`JupiterView` enum](jupiter/jupiter.ag). Saturn supplies its own list,
+including **Enceladus** and **Titan**. Orbiter remembers each scene’s
+settings separately. To get the view in the first screenshot, choose
+**Mars**, **far** and **clear**.
+
+[Compare all 43 views](docs/views.md) · [How scenes and previews work](docs/scenes.md)
+
+## Explore Orbiter
+
+| Guide | What it covers |
+| --- | --- |
+| [Desktop](docs/desktop.md) | App drawers, Quick Find, services, widgets, themes and recording. |
+| [Navigator](docs/navigator.md) | Files, folders, projects, search, Git history and publishing changes. |
+| [Windows and tools](docs/workspace.md) | Splits, free windows, pins, editing, builds, debugging and the exchange. |
+| [Devices and services](docs/system.md) | Local and remote controls, hardware, the phone interface and orbiter-os setup. |
+| [Module index](docs/modules.md) | Where each feature comes from, with links to the implementation. |
 
 ## Build and run
 
-After `make`, build the scenes once to register their names and
-thumbnails. The scene builds can download maps on the first run.
-These commands use the peer compiler or the tree named by `SILVER`
-for this shell.
+From the root of this repository, with Silver in the adjacent
+`../silver` directory, run
 
 ```sh
-PATH="${SILVER:-../silver}/install/bin:$PATH"
-sh support/build-scenes.sh
-silver orbiter
+make
+../silver/install/bin/silver orbiter
 ```
 
-The launcher finds Silver from its installation. You do not need to set
-a Silver environment variable. Local project settings are in
-[orbiter.agi](orbiter.agi).
+If the sibling tree is missing, the [Makefile](Makefile) can fetch
+and build Silver. To use a different installation, set
+`SILVER=/path/to/silver` on the `make` command and run that tree’s
+`install/bin/silver orbiter` here.
 
-See the [editor notes](orbiter/README.md) and
-[third-party credits](THIRD_PARTY.md).
+The first build prepares speech models, keyboard dictionaries and
+planetary maps. Scene modules render their own preview images. A
+normal build checks for missing previews and recreates them.
+
+[Project settings](orbiter.agi) · [Third-party credits](THIRD_PARTY.md)

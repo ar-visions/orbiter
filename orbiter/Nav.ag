@@ -9,19 +9,17 @@ NavHost OrbNavHost
     # a file open already: its window; else the empty window it was
     # picked in, else a window of its own (never over another)
     func open_file [ p: path ]
-        q : i32 orb.pane_of_file[ p ]
+        if [ orb.picking[] && orb.pick_deliver[ p ] ] return
+        q : orb.pane_of_file[ p ]
         if [ q >= 0 ]
             orb.unhide[ q ]
             orb.dock_choose[ q ]
-            orb.set_active[ q ]
+            if [ orb.pane_live[ q ] ] orb.pane_show_code[ q ]
             return
-        if [ orb.pane_empty[ orb.active_pane ] ]
+        if [ orb.active_pane >= 0 && orb.pane_empty[ orb.active_pane ] ]
             orb.open_in_pane[ p, orb.active_pane ]
             return
-        nw : i32 orb.pane_new[]
-        orb.launch_tab = nw
-        orb.nav_wait   = 'open {p}'
-        orb.force_update[]
+        orb.open_new_tab[ p ]
 
     func open_file_tab [ p: path ] -> bool
         return orb.open_new_tab[ p ]
@@ -33,14 +31,13 @@ NavHost OrbNavHost
     func open_line [ p: path, line: i32 ]
         orb.open_at_line[ p, orb.active_pane, line ]
 
-    # a module's source: its app runs when built, else its source
+    # Run asks the host to build the selected folder.
     func open_module [ mp: path ]
-        ed : Editor orb.pane_at[ orb.active_pane ]
-        bin : path '{install_root[]}/build/{mp.stem[]}'
-        if [ ed && bin.exists[] ]
-            orb.show_app[ ed, mp, false ]
-        el
-            orb.open_in_pane[ mp, orb.active_pane ]
+        if [ !mp || !mp.exists[] ] return
+        pi : orb.active_pane
+        if [ pi < 0 || orb.nav_in_pane[ pi ] ]
+            pi = orb.pane_new[]
+        orb.show_app_at[ pi, mp, false ]
 
     func open_url [ url: string ]
         ed : Editor orb.pane_at[ orb.active_pane ]
@@ -158,11 +155,8 @@ element NavOverlay
     focusable : true
     animated  : true
 
-    func orb [] -> orbiter
-        return cast orbiter [ (ux) ? ux.app_object : null ]
-
     func view [] -> AppView
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         return (o) ? o.nav_view : null
 
     public func draw [ w: Window ]
@@ -176,8 +170,14 @@ element NavOverlay
         av.vh  = bounds.h
         av.vsx = 0.0
         av.vsy = 0.0
-        # the frost under it: the app's window starts clear
+        # The app is clear even when the scene has no blur.
+        cv.save[]
+        cv.fill_color[ w.solid_color ]
+        cv.stroke_width[ 0.0 ]
+        cv.rect_to[ 0.0, 0.0, bounds.w, bounds.h ]
+        cv.paint[]
         w.draw_blur[ cv, a, BlurStage.frost ]
+        cv.restore[]
         av.service[ cv ]
         av.draw_frame[ cv, rect [ x: 0.0, y: 0.0, w: bounds.w,
                                   h: bounds.h ] ]
@@ -203,7 +203,7 @@ element NavOverlay
     # Escape puts the app away; Backspace edits the typed text; the
     # rest (arrows, Enter) are the app's
     func on_key [ ev: Event ]
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         k : i32 [ ev.key.unicode ]
         if [ ev.key.state && k == 256 ]
             if [ o ] o.nav_app_hide[]
@@ -217,7 +217,7 @@ element NavOverlay
 
     # typed text is the bar's filter: orbiter's model, sent to the app
     func on_char [ ev: Event ]
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ o && o.nav_type_char[ ev ] ] ev.no_default = true
 
     # the app's own focus says whether it wants words (a phone's keys)
@@ -275,6 +275,10 @@ func orbiter.pick_show [ av: AppView ]
 # the chosen file starts that instance
 func orbiter.pick_default [ pe: Editor, launch: AppView, mod: string,
                     cur: string ]
+    if [ !launch && nav_in_pane[ active_pane ] ]
+        focus_finder[]
+        run_search[]
+        return
     pick_field  = 'arg_edit'
     # an argument with the Directory control takes a folder (a
     # control with no members arrives as its name)
@@ -346,14 +350,16 @@ func orbiter.nav_app_toggle []
         # embedded: its frames come to us, its size is the window's
         av.viewer  = true
         av.display = 1
-        av.module_args = '{project_root[]}'
+        av.module_args = arg_word[ '{project_root[]}' ]
         av.host_hz = (ux) ? ux.refresh_hz[] : 60
         av.start[]
         nav_view = av
     nav_app = true
     nav_sent_root = null
     nav_sent_find = null
-    if [ ux ] ux.restyle = true
+    if [ ux ]
+        ux.focus_id = 'navapp'
+        ux.restyle = true
 
 func orbiter.nav_app_hide []
     nav_app = false
@@ -363,11 +369,8 @@ func orbiter.nav_app_hide []
 # active pane's when that shows one
 func orbiter.nav_driven [] -> AppView
     if [ nav_app && nav_view ] return nav_view
-    ed : Editor pane_at[ active_pane ]
-    rv : AppView (pane_live[ active_pane ]) ? pane_av[ active_pane ] : null
-    if [ rv && !rv.ended && !rv.held && is_nav_av[ rv ] ]
-        return rv
-    return null
+    rv : active_app[]
+    return (rv && is_nav_av[ rv ]) ? rv : null
 
 # the bar holds the navigator's path: the one over the window, or
 # one shown in the bar's own pane (a free window's is on its strip)
@@ -411,6 +414,7 @@ func orbiter.nav_type_char [ ev: Event ] -> bool
 # the bar drives the app: its folder and typed text go over as
 # they change (the model's own, as the pane's navigator reads)
 func orbiter.nav_app_sync []
+    if [ pane_browsing[ active_pane ] ] return
     av : AppView nav_driven[]
     if [ !av || av.slot < 0 ] return
     # another instance driven: everything sent afresh
@@ -453,9 +457,8 @@ func orbiter.nav_app_line [ line: string ]
         return
     # a navigator the user runs in a window stays: what it opens
     # goes to another window, a new one docked beside if none
-    opens : bool [ word == 'open' || word == 'module' || word == 'url'
-                   || word == 'run' || word == 'line'
-                   || word == 'instance' ]
+    opens : bool [ word == 'url' || word == 'run'
+                   || word == 'line' || word == 'instance' ]
     if [ opens && !nav_app && nav_in_pane[ active_pane ] ]
         tp : i32 nav_target[]
         if [ tp < 0 ]
@@ -465,7 +468,6 @@ func orbiter.nav_app_line [ line: string ]
             force_update[]
             return
         active_pane = tp
-        set_active[ tp ]
     if [ word == 'open' ]          h.open_file*[ path rest ]
     el [ word == 'module' ]        h.open_module*[ path rest ]
     el [ word == 'url' ]           h.open_url*[ rest ]
@@ -503,11 +505,11 @@ func orbiter.pane_of_file [ p: path ] -> i32
     for [ q: i32 0, q < editor_slots.count, q += 1 ]
         ed : Editor pane_at[ q ]
         if [ ed && ed.src && '{ed.src.absolute[]}' == ps ] return q
+        slot : editor_slots[ q ]
+        if [ slot < 0 || slot >= open_files.count ] continue
+        file : open_files[ slot ]
+        if [ file && '{file.absolute[]}' == ps ] return q
     return -1
-
-# the code editor's folder: its icon is every code window's
-func orbiter.editor_dir [] -> path
-    return path '{orbiter_root[]}/editor'
 
 # where a pane's navigator opens: an empty docked window; -1 none
 func orbiter.nav_target [] -> i32
@@ -600,9 +602,7 @@ func orbiter.pick_deliver [ p0: path ] -> bool
     if [ pick_field == 'portal' ] return portal_deliver[ p0 ]
     # a file chosen in a save: its name into the box (shown red),
     # written over only from there
-    if [ (pick_field == 'rec' || pick_field == 'save'
-          || pick_field == 'psave') && p0
-         && p0.exists[] && !p0.is_dir[] ]
+    if [ save_field[] && p0 && p0.exists[] && !p0.is_dir[] ]
         pv : element pane_view[ pick_pane ]
         if [ pv && pv inherits EditorView ]
             nv : EditorView pv
@@ -612,9 +612,7 @@ func orbiter.pick_deliver [ p0: path ] -> bool
             if [ te ] te.edit = nv.newfile_text
             if [ ux ] ux.restyle = true
         return true
-    if [ pick_field == 'rec' ] return rec_deliver[ p0 ]
-    if [ pick_field == 'save' ] return save_deliver[ p0 ]
-    if [ pick_field == 'psave' ] return psave_deliver[ p0 ]
+    if [ save_field[] ] return save_deliver[ p0 ]
     # an app asked for a file: a folder is gone into, a file
     # shared into its view and handed to it
     if [ pick_field == 'app_pick' ]
@@ -696,12 +694,6 @@ func orbiter.nav_full [] -> bool
     for [ i: i32 0, i < editor_slots.count, i += 1 ]
         if [ !pane_floats[ i ] && pane_browsing[ i ] ] return true
     return false
-
-# a folder that is not a module: a place, never an app
-func orbiter.plain_folder [ p: path ] -> bool
-    if [ !p.is_dir[] ] return false
-    mm : path '{p}/{p.filename[]}.ag'
-    return !mm.exists[]
 
 # the navigator's folder as its path, from x0 up to xr: home is ~,
 # the folders before what fits fold into …
@@ -814,8 +806,7 @@ func orbiter.nav_arrows_el [ t: Elements, pi: i32, xr: f32 ] -> f32
     t['nav_fwd:{pi}'] = bar_icon[ 'right', 0.30, false,
         (dm & 2) != 0, xr - hw, hw ]
     # an address app (aura): its refresh before back and forward
-    ed : Editor pane_at[ pi ]
-    rv : AppView (pane_live[ pi ]) ? pane_av[ pi ] : null
+    rv : front_app[ pi ]
     if [ rv && !rv.ended && rv.slot >= 0 && pane_window[ pi ] == 0
          && url_app[ rv ] ]
         t['nav_reload:{pi}'] = bar_icon[ 'restart', 0.42, false, false,
@@ -825,13 +816,14 @@ func orbiter.nav_arrows_el [ t: Elements, pi: i32, xr: f32 ] -> f32
 
 func orbiter.nav_mask [ pi: i32 ] -> i32
     edp : Editor pane_at[ pi ]
+    av : front_app[ pi ]
     ndm : i32 [ 0 ]
     if [ pane_browsing[ pi ] ]
         if [ !nav.nav_can[ -1 ] ] ndm |= 1
         if [ !nav.nav_can[ 1 ] ]  ndm |= 2
-    el [ pane_live[ pi ] && pane_av[ pi ] ]
-        if [ !pane_av[ pi ].nav_back_on ] ndm |= 1
-        if [ !pane_av[ pi ].nav_fwd_on ]  ndm |= 2
+    el [ av ]
+        if [ !av.nav_back_on ] ndm |= 1
+        if [ !av.nav_fwd_on ]  ndm |= 2
     el [ edp && edp.view_key[].count > 0 ]
         if [ !edp.view_can[ -1 ] ] ndm |= 1
         if [ !edp.view_can[ 1 ] ]  ndm |= 2
@@ -839,10 +831,6 @@ func orbiter.nav_mask [ pi: i32 ] -> i32
         if [ !edp || !edp.nav || !edp.nav.can_back[] ]    ndm |= 1
         if [ !edp || !edp.nav || !edp.nav.can_forward[] ] ndm |= 2
     return ndm
-
-# the navigator as thumbnails: chosen, or always on a phone
-func orbiter.nav_thumbs [] -> bool
-    return nav_icons || use_mobile
 
 # the magnifier left of back and forward; its field left of it
 # while shown; the x left of them back

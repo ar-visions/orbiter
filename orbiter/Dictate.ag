@@ -84,13 +84,7 @@ func orbiter.dict_pick [ id: string ]
 
 # the page: the words, the agent, what goes with them
 func orbiter.dict_page_els [] -> Elements
-    t : Elements []
-    bk : TrayEntry back_entry[ 'Back' ]
-    mb : MenuBuild []
-    mb.row[ 'back', bk, -1, 0 ]
-    mb.finish[]
-    t['head'] = PanelRows [ elements: mb.out,
-        area: Region { l0 t0.3 r0 h1.35 } ]
+    t : page_head[ 'Back' ]
     # the box, the mic beside it: lit while it hears; what is said
     # goes into the box
     t['dict_text'] = DictBox [ area: Region { l0.7 t1.85 r2.3 h3.9 } ]

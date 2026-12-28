@@ -146,9 +146,9 @@ element editor : trinity
     # the file the host's save dialog named: the text goes there
     action func save_to [ to: string ]
         if [ !host || !host.ed || !to || to.count == 0 ] return
-        host.ed.src = path to
-        host.ed.save_current[]
-        file = to
+        if [ host.ed.save_as[ path to ] ]
+            file = to
+            if [ ux ] ux.restyle = true
 
     func init []
         host = EditorHost []

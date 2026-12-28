@@ -105,6 +105,7 @@ enum JupiterView
     far    : 1
     wide   : 2
     europa : 3
+    orbit  : 4
 
 # jupiter in orbit, the galaxy behind
 Backdrop Jupiter
@@ -224,53 +225,68 @@ Backdrop Jupiter
         aspect : f32 [
             (ux.height > 0) ? f32[ ux.width ] / f32[ ux.height ]
             : 1.7778 ]
-        # the eye's distance in jupiter radii
-        e_t    : f32 [ (vantage == JupiterView.close) ? 2.6 :
-                       (vantage == JupiterView.far)   ? 4.5 : 9.0 ]
+        # Distances from the center in equatorial radii.
+        near : f32 [ 12.0 ]
+        low : f32 [ 1.44 ]
+        e_t : f32 [ (vantage == JupiterView.orbit) ? low :
+                    (vantage == JupiterView.close) ? near :
+                    (vantage == JupiterView.far) ? 19.0 : 28.0 ]
         if [ e_cur == 0.0 ] e_cur = e_t
         e_cur = filter_n[ e_cur, e_t, 0.08, ux.frame_factor ]
-        p_t    : f32 [ (angle == ViewAngle.flat)   ? 0.10 :
-            (angle == ViewAngle.angled) ? 0.45 : 0.90 ]
+        p_t : f32 [ (angle == ViewAngle.flat) ? -0.06 :
+                    (angle == ViewAngle.angled) ? 0.30 : 0.72 ]
         if [ !p_set ]
             p_cur = p_t
             p_set = true
-        p_cur  = filter_n[ p_cur, p_t, 0.08, ux.frame_factor ]
+        p_cur = filter_n[ p_cur, p_t, 0.08, ux.frame_factor ]
         ux.orbit_moving = abs[ e_cur - e_t ] > 0.002 || abs[
             p_cur - p_t ] > 0.001
-        _eye   : vec3f [ 0.0, e_cur * sin[ p_cur ],
-                         e_cur * cos[ p_cur ] ]
-        _tgt   : vec3f [ 0.0, 0.0, 0.0 ]
-        _up    : vec3f [ 0.0, 1.0, 0.0 ]
-        _proj  : mat4f.perspective[ radians[ 55.0 ], aspect, 0.01,
-                                    90.0 ]
+
+        # Look north over the clouds as we descend.
+        blend : f32 [ clamp[ (near - e_cur) / (near - low),
+                             0.0, 1.0 ] ]
+        azimuth : f32 [ radians[ 42.0 + 10.0 * blend ] ]
+        lat : f32 [ p_cur - 0.78 * blend ]
+        radius : f32 [ e_cur * cos[ lat ] ]
+        _eye : vec3f [ radius * sin[ azimuth ], e_cur * sin[ lat ],
+                       radius * cos[ azimuth ] ]
+        aim : f32 [ 0.68 * low * blend ]
+        north : f32 [ -aim * sin[ lat ] ]
+        _tgt : vec3f [ north * sin[ azimuth ], aim * cos[ lat ],
+                       north * cos[ azimuth ] ]
+        # The viewport's positive Y points down.
+        _up : vec3f [ 0.0, -1.0, 0.0 ]
+        fov : f32 [ 15.0 + 31.0 * blend * blend * blend ]
+        _proj : globe_projection[ fov, aspect ]
+        _proj.m[ 8 ] = -0.23 * (1.0 - blend) * min[ 1.0, aspect ]
         _view  : mat4f.look_at    [ _eye, _tgt, _up ]
 
         # the axis 3.1 degrees off upright; the spin as from europa
         tilt   : quatf [ vec4f [ 0.0, 0.0, 1.0, radians[ 3.1 ] ] ]
         spin   : quatf [ vec4f [ 0.0, 1.0, 0.0,
-                                 radians[ ux.time * 375.0 ] ] ]
+                                 radians[ 90.0 + ux.time * 375.0 ] ] ]
         sm : mat4f.identity[]
         sm = sm.rotate[ tilt ]
         sm = sm.rotate[ spin ]
-        jup.model   = sm
+        jup.model   = sm.scale[ vec3f [ 1.0, 0.935, 1.0 ] ]
         jup.view    = _view
         jup.proj    = _proj
-        jup.gain    = 0.75
+        jup.gain    = 1.25
         jup.cam_pos = vec4f [ _eye.x, _eye.y, _eye.z, 1.0 ]
         jupiter_look[ jup, ux.time ]
 
-        skq  : quatf [ vec4f [ 1.0, 0.0, 0.0, radians[ 45.0 ] ] ]
+        skq  : quatf [ vec4f [ 1.0, 0.0, 0.0, radians[ 12.0 ] ] ]
         skm : mat4f.identity[]
+        skm = skm.translate[ _eye ]
         skm = skm.rotate[ skq ]
-        skm = skm.scale [ vec3f [ 30.0, 30.0, 30.0 ] ]
+        skm = skm.scale[ vec3f [ 60.0, 60.0, 60.0 ] ]
         sky.model = skm
         sky.view  = _view
         sky.proj  = _proj
         sky.gain  = 0.45
         sky.time  = ux.time * 60000.0
 
-# the scene from europa, close and wide, into JUPITER_SHOTS (a
-# folder); nothing without it
+# Save each view when JUPITER_SHOTS names a folder.
 expect func t_jupiter_vantage [] -> bool
     dir : getenv[ 'JUPITER_SHOTS' ]
     if [ !dir ] return true
@@ -292,7 +308,8 @@ expect func t_jupiter_vantage [] -> bool
     e.vk = w.vk
     last : Render [ null ]
     views : vec JupiterView [] [ JupiterView.europa,
-        JupiterView.close, JupiterView.wide ]
+        JupiterView.close, JupiterView.far, JupiterView.wide,
+        JupiterView.orbit ]
     for [ k: i32 0, k < views.count, k += 1 ]
         e.vantage = views[ k ]
         # each loads on a worker: draw until its picture is up
@@ -324,5 +341,4 @@ expect func t_jupiter_vantage [] -> bool
 # the picture for orbiter's scene picker; last
 export func jupiter_thumbs []
     names : vec string [] [ 'Jupiter' ]
-    dir   : path '../{share_name}/thumbs'
-    scene_thumbs_for[ names, dir ]
+    scene_thumbs_for[ names, share_name ]

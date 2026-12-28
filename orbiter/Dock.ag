@@ -1,45 +1,6 @@
 extend orbiter
 
-# a dock icon: no ground, the pointer's near border and glow
-TButtons DockButton
-    style : CSS {
-        layers.edge:
-            fill_color: #0000
-            box_shadow: inset 0 0 13px #c890ff04
-            stroke_width: 1
-            stroke_color: #fff1
-            near_border: true
-            near_inset: 2.0
-            near_inset_color: #c890ffaa
-        layers.lite:
-            fill_color: #fff2
-            area: l0 b2px r0 h1px
-        layers.foot:
-            fill_color: #00000099
-            area: l0 b1px r0 h1px
-    }
-
-# orbiter's own dock button: the status bar's height, no dark foot.
-# no colour of its own: the dock's shows through; a state tints its
-# segment fill (rest_fill), set where its icon is picked
-DockButton DockHome
-    style : CSS {
-        layers.edge:
-            fill_color: #0000
-            box_shadow: inset 0 0 13px #8af0
-            near_inset: 2.0
-            near_reach: 0.5
-            near_inset_color: #c890ffff
-        layers.foot:
-            fill_color: #0000
-        layers.top:
-            fill_color: #fff2
-            area: l0 t0 r0 h1px
-    }
-
-# orbiter's button in the system bar: the tray buttons' fill and near
-# light; no top line (that was the dock's foot) and no dock line
-DockHome BarHome
+TButtons BarHome
     style : CSS {
         layers.edge:
             fill_color: #0000
@@ -51,12 +12,6 @@ DockHome BarHome
             near_reach: 0.5
             near_inset: 4.0
             near_inset_color: #c890ffff
-        layers.lite:
-            fill_color: #0000
-        layers.foot:
-            fill_color: #0000
-        layers.top:
-            fill_color: #0000
     }
 
 # back into the split, maximized
@@ -192,7 +147,8 @@ func orbiter.dock_run_click [ iid: i32 ]
     wvd : u64 window_of[ avd ]
     # in the background with no window (steam in its tray): its tray
     # item asked to show it, as a click on its tray icon does
-    if [ avd && avd.background && wvd == 0 && !shown_in_pane[ avd ] ]
+    if [ avd && avd.background && wvd == 0
+         && pane_showing[ avd ] < 0 ]
         tray_raise[ avd ]
         return
     # in a pane: the chip hides it, or shows it again as it was
@@ -294,7 +250,6 @@ func orbiter.dock_launch [ dir: path, fresh: bool ]
         return
     if [ target >= 0 ]
         active_pane = target
-        set_active[ target ]
     view : pane_at[ active_pane ]
     if [ !view ]
         open_in_pane[ src, active_pane ]
@@ -303,7 +258,7 @@ func orbiter.dock_launch [ dir: path, fresh: bool ]
         show_app[ view, src, true ]
         return
     runs : vec AppView []
-    front : (pane_live[ active_pane ]) ? pane_av[ active_pane ] : null
+    front : front_app[ active_pane ]
     at : i32 [ -1 ]
     for [ av: AppView ] in inst_reg[].live_of[ src ]
         if [ inst_reg[].serving[ av ] ] continue
@@ -317,9 +272,6 @@ func orbiter.dock_launch [ dir: path, fresh: bool ]
         return
     if [ at >= 0 && runs.count == 1 ] return
     embed_app[ view, runs[ (at + 1) % runs.count ] ]
-
-func orbiter.dock_w [] -> f32
-    return 2.39 * unit_px[]
 
 # a home card's dock button (arranging): its module pinned at the
 # dock's end, or let go; the navigator's list is the same one
@@ -428,11 +380,6 @@ func orbiter.pin_key_of [ av: AppView ] -> string
     fo : path (av.src) ? av.src.directory[] : null
     return (fo) ? '{fo}' : ''
 
-# the instances running, as the task bar and the switcher show
-# them: none held, ended, or in its tray with no window
-func orbiter.running_apps [] -> vec AppView
-    return inst_reg[].running[]
-
 func orbiter.show_own [ iid: i32 ]
     av : AppView instance_by[ iid ]
     q : i32 [ (av) ? pane_showing[ av ] : -1 ]
@@ -445,7 +392,6 @@ func orbiter.show_own [ iid: i32 ]
         el [ pane_hidden[ q ] ] unhide[ q ]
         el raise_pane[ q ]
         active_pane = q
-        set_active[ q ]
         if [ ux ] ux.restyle = true
         return
     if [ !pane_empty[ active_pane ] ]
@@ -456,10 +402,6 @@ func orbiter.show_own [ iid: i32 ]
         force_update[]
         return
     pick_instance[ iid, active_pane ]
-
-# a pane holds av (shown or not)
-func orbiter.shown_in_pane [ av: AppView ] -> bool
-    return pane_showing[ av ] >= 0
 
 # a running app with no window: its tray item (by its module's
 # name: steam's is .../NotificationItem/steam) asked to show it
@@ -480,9 +422,9 @@ func orbiter.tray_raise [ av: AppView ]
 # pane q shows av: its program's window there, or the app in view
 # (not its code)
 func orbiter.in_view [ av: AppView, q: i32 ] -> bool
-    if [ window_of[ av ] != 0 ] return pane_window[ q ] == window_of[ av ]
-    eq : Editor pane_at[ q ]
-    return pane_av[ q ] == av && pane_live[ q ]
+    wv : window_of[ av ]
+    if [ wv != 0 ] return pane_window[ q ] == wv
+    return av && front_app[ q ] == av
 
 # the task bar's height in px (none on a phone)
 func orbiter.task_h [] -> f32
@@ -530,7 +472,7 @@ func orbiter.task_els [] -> Elements
     for [ pi: i32 0, pi < editor_slots.count, pi += 1 ]
         if [ pane_empty[ pi ] ] continue
         ky : string task_key[ pi ]
-        if [ vec_has[ keys, ky ] ] continue
+        if [ keys.contains[ ky ] ] continue
         keys.push[ ky ]
         pane.push[ pi ]
     # a carried pin: out of the row, the others close up and open
@@ -758,7 +700,6 @@ func orbiter.qf_do [ act: string ]
         if [ pi < 0 || pi >= editor_slots.count ] return
         if [ pane_hidden[ pi ] ] unhide[ pi ]
         dock_choose[ pi ]
-        set_active[ pi ]
     el [ act.starts_with[ 'a:' ] ]
         for [ ae: AppEntry ] in app_entries[]
             if [ ae.name == v ]
@@ -870,7 +811,6 @@ func orbiter.task_pop_do []
     if [ act == 'show' ]
         if [ pane_hidden[ tp.pane ] ] unhide[ tp.pane ]
         dock_choose[ tp.pane ]
-        set_active[ tp.pane ]
     el [ act == 'min' ] minimize[ tp.pane ]
     el [ act == 'close' ] task_close[ tp.pane ]
     el [ act == 'new' ] dock_launch[ tp.file, true ]
@@ -1059,7 +999,6 @@ func orbiter.home_els [ t: Elements ] -> f32
 # the orbiter menu up: its tabs on the task bar from x
 func orbiter.menu_tabs [ t: Elements, x0: f32 ] -> f32
     x : f32 [ x0 ]
-    h : f32 task_h[]
     uu : f32 ux_unit[ ux ]
     xr : f32 [ (ux && ux.root && ux.root.bounds)
         ? ux.root.bounds.w : 0.0 ]
@@ -1103,7 +1042,6 @@ func orbiter.task_win_press [ pi: i32 ]
     el
         if [ pane_hidden[ pi ] ] unhide[ pi ]
         dock_choose[ pi ]
-        set_active[ pi ]
     if [ ux ] ux.restyle = true
     force_update[]
 

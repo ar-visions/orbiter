@@ -186,25 +186,28 @@ Backdrop Saturn
             (ux.height > 0) ? f32[ ux.width ] / f32[ ux.height ]
             : 1.7778 ]
         # the eye's distance in saturn radii; the rings reach 2.33
-        e_t    : f32 [ (vantage == SaturnView.close) ? 5.5 :
-                       (vantage == SaturnView.far)   ? 8.5 : 13.0 ]
+        near : f32 [ (angle == ViewAngle.flat && aspect >= 1.35)
+                     ? 10.5 : 12.5 ]
+        e_t : f32 [ (vantage == SaturnView.close) ? near :
+                    (vantage == SaturnView.far) ? 16.0 : 24.0 ]
         if [ e_cur == 0.0 ] e_cur = e_t
         e_cur = filter_n[ e_cur, e_t, 0.08, ux.frame_factor ]
         # above the ring plane: never edge on, where they vanish
-        p_t    : f32 [ (angle == ViewAngle.flat)   ? 0.30 :
-            (angle == ViewAngle.angled) ? 0.55 : 0.95 ]
+        p_t : f32 [ (angle == ViewAngle.flat) ? 0.055 :
+                    (angle == ViewAngle.angled) ? -0.36 : -0.73 ]
         if [ !p_set ]
             p_cur = p_t
             p_set = true
         p_cur  = filter_n[ p_cur, p_t, 0.08, ux.frame_factor ]
         ux.orbit_moving = abs[ e_cur - e_t ] > 0.002 || abs[
             p_cur - p_t ] > 0.001
-        _eye   : vec3f [ 0.0, e_cur * sin[ p_cur ],
-                         e_cur * cos[ p_cur ] ]
-        _tgt   : vec3f [ 0.0, 0.0, 0.0 ]
-        _up    : vec3f [ 0.0, 1.0, 0.0 ]
-        _proj  : mat4f.perspective[ radians[ 55.0 ], aspect, 0.01,
-                                    90.0 ]
+        azimuth : f32 [ radians[ 42.0 ] ]
+        radius : f32 [ e_cur * cos[ p_cur ] ]
+        _eye : vec3f [ radius * sin[ azimuth ], e_cur * sin[ p_cur ],
+                       radius * cos[ azimuth ] ]
+        _tgt : vec3f [ 0.0, 0.0, 0.0 ]
+        _up : vec3f [ 0.0, -1.0, 0.0 ]
+        _proj : globe_projection[ 24.0, aspect ]
         _view  : mat4f.look_at    [ _eye, _tgt, _up ]
 
         # the axis 26.7 degrees off upright, rings with it; a day of
@@ -218,7 +221,7 @@ Backdrop Saturn
         saturn.model    = sm
         saturn.view     = _view
         saturn.proj     = _proj
-        saturn.gain     = 1.5
+        saturn.gain     = 1.25
         saturn.cam_pos  = vec4f [ _eye.x, _eye.y, _eye.z, 1.0 ]
         saturn.time     = ux.time * 60000.0
 
@@ -229,7 +232,7 @@ Backdrop Saturn
         rings.model   = rm
         rings.view    = _view
         rings.proj    = _proj
-        rings.gain    = 0.8
+        rings.gain    = 3.0
         rings.cam_pos = vec4f [ _eye.x, _eye.y, _eye.z, 1.0 ]
         # D-ring inner 74500 over F-ring outer 140220, and the ball's
         # 60268 over that same outer
@@ -299,5 +302,4 @@ expect func t_saturn_vantage [] -> bool
 # the picture for orbiter's scene picker; last
 export func saturn_thumbs []
     names : vec string [] [ 'Saturn' ]
-    dir   : path '../{share_name}/thumbs'
-    scene_thumbs_for[ names, dir ]
+    scene_thumbs_for[ names, share_name ]

@@ -3,11 +3,8 @@ extend orbiter
 # a phone: the shown app's own keyboard, made from its class
 # (its module loaded for it), in the keyboard's place
 func orbiter.app_pad [] -> element
-    ed : Editor pane_at[ active_pane ]
-    if [ !pane_live[ active_pane ] || !pane_av[ active_pane ] ] return null
-    av : pane_av[ active_pane ]
-    if [ av.ended || !av.app_keys || av.app_keys.count == 0 ]
-        return null
+    av : pad_view[]
+    if [ !av ] return null
     t : Au.find_type[ av.app_keys.chars, null ]
     if [ !t && av.app_mod ]
         module_load[ project_tag[ av.app_mod ], av.app_keys ]
@@ -32,34 +29,6 @@ func orbiter.ensure_user_config []
     base : string (xdg && xdg.count > 0) ? xdg : '{home}/.config'
     dir  : path '{base}/orbiter'
     dir.make_dir[]
-    cfg  : path '{base}/orbiter/orbiter.config'
-
-func orbiter.check_stale []
-    for [ i: i32 0, i < target_names.count, i += 1 ]
-        name    : string target_names[i]
-        src     : path   target_srcs[i]
-        product : path  '{install_root[]}/build/{name}'
-        if [ !product.exists[] ]
-            compile_log.push[ 'stale (no product): {name}' ]
-            compile[ name ]
-            continue
-        product_mtime : i64 [ product.modified_time[] ]
-        src_mtime     : i64 [ 0 ]
-        src.latest_modified[ @src_mtime ]
-        if [ src_mtime > product_mtime ]
-            compile_log.push[ 'stale (source newer): {name}' ]
-            compile[ name ]
-
-func orbiter.compile_fn [ w: Au ] 
-    m: string w  
-    i: silver [ component: true, module: m ]  
-
-func orbiter.compile [ mod: string ]
-    active_target = 'system'
-    compile_log.push[ 'compiling {mod}...' ]
-    i: silver [ component: true, verbose:true, module: mod ]
-    au_space_clear[]
-    compile_log.push[ 'done: {mod}' ]
 
 # the module holding f is building now (its instance starting, a
 # live reload): a second build would race it on the same files
@@ -175,10 +144,6 @@ func orbiter.start_debug [ name: string ] -> none
     sdir : '{module_file_at[ name ].parent_dir[]}'
     sync_breakpoints[ d, sdir ]
     d.start[]
-
-# attach before the child's PR_SET_PTRACER fails under yama
-func orbiter.proc_stopped [ pid: i32 ] -> bool
-    return host_pid_stopped[ pid ] != 0
 
 # lldb attach loads the whole binary's symbols — seconds of work
 # that used to run inside update_all and hold the first paint. it
@@ -411,33 +376,13 @@ func orbiter.args_state_of [ ed: Editor ] -> file_state
     if [ !ed ] return null
     # an instance picked from the nav list keeps its own module's
     # config, whatever file the pane happens to show
-    if [ ed.win_av[] && !ed.win_av[].viewer && ed.win_av[].src ]
-        return fstate[ ed.win_av[].src ]
+    av : ed.win_av[]
+    if [ av && !av.viewer && av.src ] return fstate[ av.src ]
     pv : element pane_view[ ed.pane_index ]
     if [ pv && pv inherits EditorView ]
         ev : EditorView pv
         return fstate[ ev.args_src[] ]
     return fstate[ ed_band_src[ ed ] ]
-
-# a module's props: what its last instance answered, else what its
-# build enumerated into its export (`props:` in install/export)
-# the module's bare argument, when the app takes it live
-# a launch line's default argument: what follows its flags
-# (--name value pairs), the default always last
-# another instance of the pane's app, on a new pick: the flags of
-# the one it shows, no file, so it asks for one before it starts
-func orbiter.arg_new [ pn: Editor ]
-    ms : path (pn) ? module_src_of[ pn ] : null
-    if [ !pn || !ms ] return
-    rn : AppView pn.win_av[]
-    nv : AppView [ ]
-    # its words to the shell go through the shell's host
-    nv.host = inst_reg[].host
-    nv.src = ms
-    nv.module_args = flags_of[
-        (rn) ? rn.module_args : file_args[ ms ] ]
-    add_instance[ nv ]
-    embed_app[ pn, nv ]
 
 # the launch line's flags: everything before its bare argument
 func orbiter.flags_of [ args: string ] -> string
@@ -629,16 +574,6 @@ func orbiter.program_icon_named [ aid: string, pn: string ] -> path
     prog_icons[ key ] = found
     return (found.count > 0) ? path [ found ] : null
 
-func orbiter.instance_label [ av: AppView ] -> string
-    sw : string av.status_word[]
-    return (sw.count > 0) ? '{instance_name[ av ]}  {sw}' : instance_name[ av ]
-
-# the instance row's icon starts or stops it; the step group pauses,
-# continues and steps
-# the instance's display: every change is live in the process (its
-# frames come to the pane, or its own window shows); nothing
-# relaunches a running app holds its own display: it is told every
-# change
 func orbiter.tell_display [ av: AppView ]
     if [ !av || !av.started || av.ended || av.display < 0 || av.display > 3 ]
         return
@@ -848,6 +783,10 @@ func orbiter.app_module [] -> path
         return null
     ed : Editor pane_at[ active_pane ]
     av : AppView pane_av[ active_pane ]
+    if [ ed && ed.src && ed.src.ext[] == 'ag' ]
+        dir : ed.src.parent_dir[]
+        file : path '{dir}/{dir.filename[]}.ag'
+        if [ file.exists[] ] return dir
     return (av && av.src) ? av.src.directory[] : null
 
 # a card's info menu: what the module is (its size on disk, its
@@ -1476,23 +1415,6 @@ func orbiter.run_find_in_files []
         ux.restyle = true
     return
 
-# replace applies what is on screen — it never rescans
-func orbiter.run_replace []                                                                                         
-    q : string findbar_text                                                                                 
-    if [ !q || q.count == 0 ]
-        return
-    r : string [
-        (replace_text) ? replace_text
-        : '' ]                                                       
-    if [
-        find_in_file[] ]                                                                                   
-        replace_in_pane[ q,
-                         r ]                                                                             
-        return                                                                                              
-    replace_in_hits[ q,
-                     r ]                                                                                 
-                                                                                                            #
-
 # modules register rail views in install/export/*.agi:
 # views: ['name': ascii|binary|agnostic] — FileType applicability
 func orbiter.ensure_views []
@@ -1603,32 +1525,13 @@ func orbiter.module_load [ mod: string, nm: string ]
             init[ null ]
             return
 
-# stage everything, commit and push; the message comes from the
-# view. push = false (shift) keeps it local
-func orbiter.do_commit [ cmsg: string, push: bool ]
-    r_ : path nav.repo_root[]
-    if [ !r_ || !cmsg || cmsg.count == 0 ] return
-    # the message rides a shell line: escape for double quotes
-    esc : string ''
-    for [ i: i32 0, i < cmsg.count, i += 1 ]
-        c_ : i32 [ cmsg.chars[ i ] ]
-        if [ c_ == 34 || c_ == 92 || c_ == 36 || c_ == 96 ]
-            esc = esc + '\\'
-        esc = esc + cmsg.mid[ i, 1 ]
-    git_capture[ r_, 'add -A', false ]
-    git_capture[ r_, 'commit -m "{esc}"', false ]
-    if [ push ] git_capture[ r_, 'push', false ]
-    nav.git_summarize[]
-    if [ ux ] ux.restyle = true
-
 func orbiter.run_search []
     win : ux
     ensure_views[]
     nav.nav_note[]
     sp     : string search_pane[]
-    title_focus : bool [
-        (win && win.focus && win.focus.id == 'title'
-         && !title_finds[] && !url_entry_on) ? true : false ]
+    title_focus : win && win.focus && win.focus.id == 'title'
+        && !title_finds[]
     typed : bool [ nav.find_text && nav.find_text.count > 0 ]
     if [ title_focus || typed ] finder_off = false
     # a pick in progress keeps the finder modal whatever holds
@@ -1652,8 +1555,7 @@ func orbiter.run_search []
         nav.pick_dir      = pick_dir
         nav.pick_exts     = pick_exts
         nav.pick_cache    = pick_cache
-        nav.pick_creates  = portal_saving[] || pick_field == 'rec'
-            || pick_field == 'save' || pick_field == 'psave'
+        nav.pick_creates = portal_saving[] || save_field[]
         nav.icons         = nav_thumbs[]
         nav.browse_single = browse_single
         nav.grid_mode     = grid_mode
@@ -1692,7 +1594,6 @@ func orbiter.bind_pane [ p: path, pi: i32 ]
         editor_slots[pi] = idx
         if [ pi < pane_console.count ] pane_console[pi] = ''
         active_pane = pi
-    active_idx = idx
     exit_finder[]
     save_session[]
 
@@ -1875,12 +1776,6 @@ func orbiter.any_docked [] -> bool
         if [ !pane_floats[ i ] && !pane_out[ i ] ] return true
     return false
 
-# an instance that ended badly: build failed, crashed, an exit
-# code
-func orbiter.run_failed [ av: AppView ] -> bool
-    if [ !av || !av.ended || !av.note ] return false
-    return av.note.count > 0 && av.note != 'app exited'
-
 # the panes running an app's instances, in pane order; the next
 # after the active one shown (a group's member in the group's
 # place); false when there is nothing to step through
@@ -1888,7 +1783,6 @@ func orbiter.app_step [ src: path ] -> bool
     key : string inst_key[ src.directory[] ]
     ps : vec i32 []
     for [ q: i32 0, q < editor_slots.count, q += 1 ]
-        eq : Editor pane_at[ q ]
         rv : AppView pane_av[ q ]
         if [ rv && !rv.ended && inst_reg[].app_of[ rv ] == key ]
             ps.push[ q ]
@@ -1909,7 +1803,6 @@ func orbiter.app_step [ src: path ] -> bool
 func orbiter.launch_pane [ src: path ] -> i32
     key : string inst_key[ src.directory[] ]
     for [ q: i32 0, q < editor_slots.count, q += 1 ]
-        eq : Editor pane_at[ q ]
         rv : AppView pane_av[ q ]
         if [ rv && !rv.ended && inst_reg[].app_of[ rv ] == key ]
             return q
@@ -1925,10 +1818,6 @@ func orbiter.end_w [] -> f32
     if [ !phone_here[] || !modem_shared[].ready ]
         return 0.0
     return (sig_w > 0.0) ? sig_w : 7.0 * unit_px[]
-
-# the bar shows a mobile network at its right end
-func orbiter.signal_here [] -> bool
-    return phone_here[] && modem_shared[].ready
 
 # the phone app: its running instance shown, else started here
 func orbiter.open_phone []
@@ -1946,7 +1835,6 @@ func orbiter.open_phone []
 # a pane's running app by name: the module it came from (its apps
 # view card), else its own module
 func orbiter.app_name_of [ pi: i32 ] -> string
-    ed : Editor pane_at[ pi ]
     rv : AppView pane_av[ pi ]
     if [ !rv ] return ''
     if [ rv.origin ] return rv.origin.stem[]
@@ -1957,18 +1845,9 @@ func orbiter.app_name_of [ pi: i32 ] -> string
 func orbiter.is_app_src [ ms: path ] -> bool
     nm : string install_name_of[ ms.stem[] ]
     rec : path '{install_root[]}/export/{nm}.props.agi'
-    return rec.exists[]
-
-# the running instances of one app (its module's folder)
-func orbiter.app_runs [ key: string ] -> vec AppView
-    r : vec AppView []
-    if [ !instances || key.count == 0 ] return r
-    for [ av: AppView ] in instances
-        if [ av.slot < 0 || av.held ] continue
-        if [ av.ended && !run_failed[ av ] ] continue
-        if [ !av.src || '{av.src.directory[]}' != key ] continue
-        r.push[ av ]
-    return r
+    if [ rec.exists[] ] return true
+    if [ !ms.exists[] ] return false
+    return trinity_source[ ms.load[ typeid[ string ], null ] ]
 
 # its argument is an address: its module exports protocols
 func orbiter.url_app [ rv: AppView ] -> bool
@@ -1980,12 +1859,6 @@ func orbiter.url_app [ rv: AppView ] -> bool
     for [ m: string, pr: string ] in ed.protocols[]
         if [ m == rv.app_mod ] return true
     return false
-
-# the URL entry ends: the bar goes with its focus
-func orbiter.url_entry_end [ te: element ]
-    url_entry_on = false
-    if [ te && te.ux ] te.ux.release_focus[ te ]
-    force_update[]
 
 # every app's log: made here with no shell (the console would make
 # one, its prompt and all), its tails started once an app runs
@@ -2062,15 +1935,14 @@ func orbiter.app_entries [] -> vec AppEntry
         ae : AppEntry [ name: mn, file: md, module: true, agi: f,
             group: gr ]
         ae.project = featured_project[ mn ]
-        # An app can have no launch settings.
-        if [ pt.count == 0 && !ae.project ]
+        msrc : string mf.load[ typeid[ string ], null ]
+        if [ !pt.count && !ae.project && !trinity_source[ msrc ] ]
             ae.built = path '{install_root[]}/bin/{mn}'
         el
             ae.lib = module_lib[ f.stem[] ]
         ae.apps = store_apps[ mn, gr ]
         ae.store = store_has[ mn ]
         # a store behind a login: built is its library
-        msrc : string mf.load[ typeid[ string ], null ]
         ae.login = (msrc) ? source_word[ msrc, 'export login' ]
             : agi_word[ tx, 'login' ]
         if [ ae.login.count > 0 ]
@@ -2090,17 +1962,25 @@ func orbiter.app_entries [] -> vec AppEntry
         ae.contains = agi_word[ tx, 'contains' ]
         app_list.push[ ae ]
     sources : vec AppEntry []
-    for [ base: path ] in vec path [] [ orbiter_root[], root ]
-        if [ !base.exists[] ] continue
-        for [ d: path ] in base.ls[ null, false ]
-            n : d.filename[]
-            m : path '{d}/{n}.ag'
-            if [ d.is_dir[] && m.exists[] ]
-                sources.push[ AppEntry [ name: n, file: d,
-                    module: true ] ]
+    bases : vec path [] [ project_root[], orbiter_root[], root ]
     if [ !lean_here ]
         for [ app: AppEntry ] in featured_apps[ this_arch[] ]
             sources.push[ app ]
+        if [ nav ]
+            for [ key: string ] in nav.side_projects_of[]
+                bases.push[ nav.repo_dir[ key ] ]
+    visited : vec string []
+    for [ base: path ] in bases
+        if [ !base || !base.is_dir[] ] continue
+        here : '{base.absolute[]}'
+        if [ visited.contains[ here ] ] continue
+        visited.push[ here ]
+        for [ d: path ] in base.ls[ null, false ]
+            n : d.filename[]
+            if [ n.starts_with[ "." ] || !d.is_dir[] ] continue
+            m : path '{d}/{n}.ag'
+            if [ !m.exists[] || featured_project[ n ] ] continue
+            sources.push[ AppEntry [ name: n, file: d, module: true ] ]
     for [ oe: AppEntry ] in sources
         n : oe.name
         m : path '{oe.file}/{n}.ag'
@@ -2290,17 +2170,12 @@ func orbiter.runs_here [ m: path ] -> bool
     ln : string (e >= 0) ? rest.mid[ 0, e ] : rest
     return ln.index_of[ this_arch[] ] >= 0
 
-# the selected pane's app quits: true when there was one
-func orbiter.quit_pane_app [] -> bool
-    return quit_app_in[ active_pane ]
-
 # pane pi's app quits (its window asked to close)
 func orbiter.quit_app_in [ pi: i32 ] -> bool
     wv : u64 pane_window[ pi ]
     if [ wv != 0 ]
         close_window[ wv ]
         return true
-    ed : Editor pane_at[ pi ]
     av : AppView pane_av[ pi ]
     if [ !av || av.ended || av.held || av.slot < 0 ] return false
     close_task[ av ]
@@ -2317,31 +2192,44 @@ func orbiter.in_desk [ f: element ] -> bool
 # checked out, built, installed) in a console of its own,
 # install:<name>; its progress is silver's events (SILVER_EVENTS),
 # ended by the exit code
-func orbiter.install_start [ ae: AppEntry, clean: bool ]
-    root : string '{path.path_startup[]}'
+func orbiter.install_start [ ae: AppEntry, clean: bool, refresh: bool ]
     nm : string ae.name
-    md : string '{ae.file}'
+    index : install_at[ nm ]
+    if [ index >= 0 ]
+        state : inst_word[ index ]
+        if [ state == 'starting' || state == 'building' ] return
+    root : ae.file.parent_dir[]
+    md : ae.file.shell_escape[]
     lg : string '{install_root[]}/tmp/install-{nm}.log'
     # the transaction: silver's own events (SILVER_EVENTS), then
     # end <exit code> as it exits
     ev : string '{install_root[]}/tmp/install-{nm}.events'
     for [ old: string ] in vec string [] [ lg, ev ]
         unlink[ old.chars ]
-    sv : string '{install_root[]}/bin/silver'
-    # script gives silver a terminal (its own progress line shows)
-    # and keeps a log of it all for the global console
-    # verbose: every tool's own output (meson, ninja, make, the
-    # compiler) streams as it runs, not only on failure
-    cl : string [ (clean) ? ' --clean' : '' ]
-    bd : string '\'{sv}\' --verbose{cl} --build \'{md}\''
+    sv : path '{install_root[]}/bin/silver'
+    cl : (clean) ? ' --clean' : ''
+    # Install refreshes exports even for a cached build.
+    flags : (refresh) ? ' --export{cl}' : ' --verbose{cl}'
+    bd : '{sv.shell_escape[]} --build{flags} {md}'
     if [ ae.project ]
-        bd = featured_command[ ae.project, nm, ' --verbose{cl}' ]
+        root = project_root[]
+        bd = featured_command[ ae.project, nm, flags ]
         if [ !bd ]
             log 'Cannot link Orbiter in the Silver checkout directory'
             return
-    # macOS's script takes the log then the command
-    rec : string 'case $(uname) in Darwin) script -qeF \'{lg}\' sh -c "{bd}";; *) script -qefc "{bd}" \'{lg}\';; esac'
-    sh_ : string 'cd \'{root}\' && export SILVER_EVENTS=\'{ev}\' && {{ {rec}; }}; echo end $? >> \'{ev}\''
+    script : path [ bd ]
+    job : script.shell_escape[]
+    out : path [ lg ]
+    events : path [ ev ]
+    logarg : out.shell_escape[]
+    evarg : events.shell_escape[]
+    sh_ : command {
+        cd {root.shell_escape[]} && export SILVER_EVENTS={evarg} &&
+        case $(uname) in
+            Darwin) script -qeF {logarg} sh -c {job} ;;
+            *) script -qefc {job} {logarg} ;;
+        esac; echo end $? >> {evarg}
+    }
     sid : string 'install:{nm}'
     if [ !ed_sessions ]
         ed_sessions = map ConsoleSession [string] [ ]
@@ -2583,7 +2471,10 @@ func orbiter.install_poll []
         job.read_events[ tx, nm, import_count[ nm ] ]
         if [ job.state != inst_word[ i ]
              || job.fraction != inst_pct[ i ] ]
-            if [ job.state == 'installed' ] app_list = null
+            if [ job.state == 'installed' ]
+                app_list = null
+                view_tools = null
+                install_names = null
             inst_word[ i ] = job.state
             inst_pct[ i ]  = job.fraction
             ch = true
@@ -2794,35 +2685,6 @@ func orbiter.device_connect []
     drawer_shut[]
     if [ ux ] ux.restyle = true
 
-# each service a switch: on, it runs from every start, until off
-func orbiter.services_body [] -> Elements
-    t : Elements []
-    un : f32 unit_px[]
-    ch : f32 [ round[ 1.1 * un ] ]
-    gap : f32 [ round[ 0.3 * un ] ]
-    sg : Elements []
-    y : f32 [ ch ]
-    sl : vec AppEntry service_list[]
-    for [ ae: AppEntry ] in sl
-        on : bool service_is_on[ ae.name ]
-        st : string 'off'
-        if [ on ] st = 'on'
-        sg[ 'svc_{ae.name}' ] = RoundTab [
-            buttons: vec string [] [ 'svc_{ae.name}' ],
-            icon_ids: vec string [] [ '_text' ],
-            labels: vec string [] [ '{ae.name}   {st}' ],
-            label_font: 'fonts/BarlowCondensed-Regular.ttf',
-            label_px: 0.5 * ch, manual: true,
-            sel_mask: (on) ? 1 : 0,
-            seg_radius: ch * 0.5, use_spacing: false,
-            rest_fill: rgba [ '#00000026' ],
-            area: Region [ 'l{gap}px t{y}px r{gap}px h{ch}px' ] ]
-        y += ch + gap
-    t['svc_group'] = SetGroup [ title: 'services', head_h: ch,
-        elements: sg,
-        area: Region [ 'l{gap}px t0 r{gap}px h{y + gap}px' ] ]
-    return t
-
 # a build's tests at a glance, from its log: 'tests 12 / 12', ''
 # when none ran
 func orbiter.build_tests [ nm: string ] -> string
@@ -2920,7 +2782,27 @@ InstHost OrbInstHost
     public func system_line [ av: AppView, words: string ]
         if [ orb ] orb.system_line[ '{av.app_mod} {av.slot} {words}' ]
     public func nav_line [ av: AppView, words: string ]
-        if [ orb ] orb.nav_app_line[ words ]
+        if [ !orb ] return
+        if [ words != 'projects' && !words.starts_with[ 'project ' ] ]
+            orb.nav_app_line[ words ]
+            return
+        if [ !project_browser[ av.src ] ] return
+        nav : orb.nav
+        keys : nav.side_projects_of[]
+        if [ words == 'projects' ]
+            rows : string [ alloc: 256 ]
+            rows.concat[ '{nav.src_root_of[]}' ]
+            for [ key: string ] in keys
+                rows.append[ "\n" ]
+                rows.concat[ key ]
+            av.set_live[ 'projects', rows ]
+            return
+        # Only share a project listed by Orbiter itself.
+        name : words.mid[ 8, words.count - 8 ]
+        if [ !keys.contains[ name ] ] return
+        dir : nav.repo_dir[ name ]
+        if [ !dir.is_dir[] ] return
+        av.set_live[ 'folder', av.share[ dir, false ] ]
 
 # the registry, made with orbiter as its host the first time
 func orbiter.inst_reg [] -> Instances

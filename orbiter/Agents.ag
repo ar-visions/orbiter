@@ -5,7 +5,7 @@ extend orbiter
 # orbiter's avatars: the app's state fed to the look each frame
 OrbiterAvatar AppAvatar
     func on_state [ m: i32 ]
-        orb : orbiter [ ux.app_object ]
+        orb : orb_of[ ux ]
         if [ orb ]
             work_on   = orb.busy
             edits_in  = orb.agent_changed
@@ -18,7 +18,7 @@ OrbiterAvatar AppAvatar
     # clicking the avatar dismisses it — same as the toggle off
     func on_click [ ev: Event ]
         if [ drag_moved ] return
-        orb : orbiter [ ux.app_object ]
+        orb : orb_of[ ux ]
         if [ orb ]
             #orb.show_orbiter = false
             if [ orb.listening[] ] orb.toggle_listen[ null ]
@@ -58,7 +58,7 @@ element AgentHead
 
     func render [] -> Elements
         t : Elements []
-        o : cast orbiter [ (ux) ? ux.app_object : null ]
+        o : orb_of[ ux ]
         if [ !desk || !o || !bounds ] return t
         un : f32 ux_unit[ ux ]
         ew : f32 [ round[ 44.0 * un ] ]
@@ -86,7 +86,7 @@ element AgentHead
 
     func on_press [ ev: Event ]
         if [ desk && !use_mobile ]
-            o : orbiter [ cast orbiter [ ux.app_object ] ]
+            o : orb_of[ ux ]
             if [ o ] o.desk_agent_pick[ agent ]
             ev.no_default = true
             return
@@ -102,7 +102,7 @@ element AgentHead
         # dragged in from the right: leftward, more than up or down
         if [ dx < -24.0 && -dx > abs[ dy ] ]
             swiped = true
-            o : orbiter [ cast orbiter [ ux.app_object ] ]
+            o : orb_of[ ux ]
             if [ o ] o.end_shown = agent
             ux.restyle = true
 
@@ -112,7 +112,7 @@ element AgentHead
         held : bool [ grab_x >= 0.0 ]
         grab_x = -1.0
         if [ !held || swiped ] return
-        o : orbiter [ cast orbiter [ ux.app_object ] ]
+        o : orb_of[ ux ]
         if [ !o ] return
         if [ o.end_shown.count > 0 ] o.end_shown = ''
         el [ desk ] o.desk_agent_pick[ agent ]
@@ -222,7 +222,7 @@ OrbiterAvatar AgentBoxAvatar
     public agent : string
 
     func on_state [ m: i32 ]
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ orb && agent ]
             dg : string orb.home_doing_of[ agent ]
             work_on   = orb.home_session[ agent ] != null
@@ -278,7 +278,7 @@ element AgentHome
 
     func render [] -> Elements
         t : Elements []
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ !orb || !bounds ] return t
         un : f32 ux_unit[ ux ]
         # the platform behind; the list at the right, beside it.
@@ -387,7 +387,7 @@ AppAvatar AgentAvatar
             log 'swap_fade {ux.swap_fade}'
             ev.no_default = true
             return
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ orb ] orb.avatar_debug[]
         ev.no_default = true
     # 2x at the top center, revealed by an alpha fade (no move: a moving
@@ -419,39 +419,6 @@ AppAvatar AgentAvatar
         opacity: 0.0, 3000ms cubic outward
     }
 
-# the agent's word in the bar: the debug value's place, with the shine
-element AgentNote
-    no_cache : true
-    # the avatar's status: a bordered button at the bar's left whose
-    # ground is the state (:agent while it works, :needs when it waits
-    # on you,
-    # :done when it finished); a click brings the exchange back
-    public agent : bool
-    public needs : bool
-    public done  : bool
-    style : CSS {
-        area: l8px t8px w300px h18px
-        layers.body:
-            fill_color: #ffffff10, 400ms cubic outward
-            radius: 6
-            stroke_width: 1
-            stroke_color: #fff2
-            box_shadow: none
-        layers.shine: ShineLayer
-            shine_color: #cfe6ff
-            shine_size: 14
-            area: l0.24 t0 r0.24 b0
-    :agent
-        layers.body:
-            fill_color: #1e5a6ecc, 400ms cubic inward
-    :needs
-        layers.body:
-            fill_color: #7a4a14cc, 400ms cubic inward
-    :done
-        layers.body:
-            fill_color: #1e6e3ecc, 400ms cubic inward
-    }
-
 # the desktop's row of agents: a free window's look, as the titles
 # below it
 RoundTab AgentKinds
@@ -481,10 +448,6 @@ func orbiter.agent_sid [] -> string
         for [ ci: ConsoleInstance, cname: string ] in consoles
             if [ ci.kind != 'shell' ] return cname
     return 'claude'
-
-# the agent pane is derived: after all inline panes, when open
-func orbiter.agent_pane [] -> i32
-    return (agent_open) ? editor_slots.count : -1
 
 func orbiter.agent_avatar [] -> element
     if [ !agent_av ]
@@ -530,13 +493,6 @@ func orbiter.agent_menu [ cur: string ] -> vec TrayEntry
     m.push[ own_entry[ 'New {an}', 'orb.agent_new:{an}', 1 ] ]
     return m
 
-# the company that makes an agent's models
-func orbiter.agent_maker [ an: string ] -> string
-    if [ an == 'claude' ] return 'Anthropic'
-    if [ an == 'codex' ]  return 'OpenAI'
-    if [ an == 'gemini' ] return 'Google'
-    return an
-
 # the agents view's platform, kept; its free width set again
 func orbiter.platform_of [ fw: f32 ] -> element
     if [ !plat_kept ]
@@ -577,10 +533,6 @@ func orbiter.avatar_debug [] -> none
         agent_done    = true
     ux.restyle = true
 
-# orbiter transcribes: its own exchange's mic needs no host
-func orbiter.dictates [] -> bool
-    return true
-
 # a dictate request for an exchange field: 3 start, 0 stop (the take
 # is typed into that field), 2 cancel. slot 0 is this window, >0 a
 # hosted app
@@ -615,9 +567,6 @@ func orbiter.dictate_to [ slot: i32, s: i32 ]
             ux.dict_live = false
             ux.restyle   = true
 
-func orbiter.listening [] -> bool
-    return orbit_cap_on
-
 func orbiter.dict_test_step []
     if [ !getenv[ 'SILVER_DICT_FILE' ] ] return
     dtest_n += 1
@@ -635,10 +584,6 @@ func orbiter.dict_test_step []
 func orbiter.exchange_box [] -> string
     tp : string [ (system_on[]) ? 't{bar_units[]}' : 't0' ]
     return 'l0 {tp} r0 b0'
-
-# the platform's floor reflects the scene: a setting, off at first
-func orbiter.mirrors_on [] -> bool
-    return set_mirrors == 'on'
 
 # the agent view: the chosen scene drawn for the mirrors alone,
 # the galaxy the backdrop

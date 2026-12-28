@@ -41,6 +41,9 @@ element Backdrop
     intern speed_set : i32 [ -1 ]
     intern stage_set : i32 [ -1 ]
 
+    public func prepare_preview []
+        return
+
     # the scene's speed (a BackdropSpeed), or -1 with none
     public func pace [] -> i32
         return -1
@@ -80,6 +83,18 @@ enum ViewAngle
     angled : 1
     steep  : 2
 
+# Both storm cameras use a 30 degree vertical lens.
+func storm_pitch [ angle: ViewAngle ] -> f32
+    return radians[ (angle == ViewAngle.flat) ? 0.0 :
+                    (angle == ViewAngle.angled) ? 2.0 : 4.0 ]
+
+# Fit a globe to the shorter screen axis.
+func globe_projection [ fov: f32, aspect: f32 ] -> mat4f
+    proj : mat4f.perspective[ radians[ fov ], aspect, 0.01, 110.0 ]
+    fit : f32 [ min[ 1.0, aspect ] ]
+    proj.m[ 0 ] *= fit
+    proj.m[ 5 ] *= fit
+    return proj
 
 # gltf material colors arrive as 1x1 textures on Surface.color, so the
 # steel, glass and tire parts each keep their own tone with no map.
@@ -1329,9 +1344,7 @@ func synth_talus [ H: @f32, w: i32, h: i32, passes: i32 ]
 # draws one scene until loaded and settled, then saves it
 func scene_thumb [ w: Window, nm: string, out: path ]
     st : Au.find_type[ nm.chars, null ]
-    if [ !st ]
-        log 'scenes: no class for {nm}'
-        return
+    if [ !st ] fault 'No scene class registered for {nm}'
     e : element [ Au.new_object[ st, null, null, true,
         __FILE__, __LINE__, __SEQUENCE__ ] ]
     # new_object is pool-managed: hold it for the render
@@ -1339,6 +1352,9 @@ func scene_thumb [ w: Window, nm: string, out: path ]
     e.id = nm
     e.ux = w
     e.vk = w.vk
+    if [ e inherits Backdrop ]
+        scene : cast Backdrop [ e ]
+        scene.prepare_preview*[]
     # textures load on a worker: wait up to 60 s
     r : Render [ null ]
     for [ i: i32 0, i < 6000, i += 1 ]
@@ -1350,31 +1366,24 @@ func scene_thumb [ w: Window, nm: string, out: path ]
             r = null
         usleep[ 10000 ]
     if [ !r ]
-        log 'scenes: {nm} never loaded, no thumbnail'
         e.drop[]
-        return
+        fault 'The {nm} scene did not load for its preview'
     # eased cameras and temporal passes settle over frames
     for [ f: i32 0, f < 60, f += 1 ]
         e.draw*[ w ]
         r.draw[]
         r.sync_fence[]
     im : Image [ r.color ]
-    im.png[ out ]
+    if [ !im.png[ out ] ] fault 'Could not save {out}'
     w.element_targets.rm[ nm ]
     e.drop[]
     log 'scenes: thumbnail {nm} -> {out}'
 
 # one picture per scene, for orbiter's scene picker: each planet
 # module's thumbs export calls this into its own share
-func scene_thumbs_for [ names: vec string, dir: path ]
-    force : getenv[ 'SILVER_EXPORT_FORCE' ]
-    todo : vec string []
-    for [ nm: string ] in names
-        out : path '{dir}/{nm}.png'
-        if [ force || !out.exists[] ] todo += nm
-    if [ todo.count == 0 ]
-        log 'scenes: thumbnails current'
-        return
+func scene_thumbs_for [ names: vec string, owner: string ]
+    dir : path '../{owner}/thumbs'
+    files : array []
     dir.make_dir[]
     # no screen window: the scenes draw into offscreen targets
     vk : vk_context []
@@ -1384,5 +1393,9 @@ func scene_thumbs_for [ names: vec string, dir: path ]
     w.hold[]
     if [ !w.element_targets ]
         w.element_targets = map Render [string] []
-    for [ nm: string ] in todo
-        scene_thumb[ w, nm, path '{dir}/{nm}.png' ]
+    for [ nm: string ] in names
+        w.time = 0.0
+        out : path '{dir}/{nm}.png'
+        scene_thumb[ w, nm, out ]
+        files.push[ out ]
+    setenv[ 'SILVER_EXPORT_OUTPUTS', files.join[ "\n" ].chars, 1 ]

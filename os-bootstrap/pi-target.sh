@@ -1,5 +1,5 @@
 #!/bin/sh
-# Match the Pi 5 boot ROM, then its own SD card.
+# Accept one Pi boot ROM or a Pi exporting its SD card.
 set -eu
 sys=$1
 usb=$sys/bus/usb/devices
@@ -20,9 +20,29 @@ one() {
 found=
 if [ "$#" = 1 ]; then
     for dev in "$usb"/*; do
-        matches "$dev" 2712 || continue
-        one "Pi boot devices" "$(basename "$dev")"
+        if matches "$dev" 0104; then
+            [ "$(cat "$dev/manufacturer" 2>/dev/null)" = \
+                "Raspberry Pi" ] || continue
+            [ "$(cat "$dev/product" 2>/dev/null)" = \
+                "Raspberry Pi multi-function USB device" ] || continue
+        else
+            matches "$dev" 2712 || continue
+        fi
+        one "Pi USB devices" "$(basename "$dev")"
     done
+    [ -n "$found" ] || exit 1
+    if matches "$usb/$found" 0104; then
+        sh "$0" "$sys" "$found" >/dev/null || exit "$?"
+        printf '%s\n' "$found"
+        exit 0
+    fi
+    # rpiboot sends bootcode only for index 0 or 3.
+    desc=$usb/$found/descriptors
+    index=$(od -An -tu1 -j16 -N1 "$desc" 2>/dev/null | tr -d ' ')
+    case "$index" in
+        0|3) ;;
+        *) exit 1 ;;
+    esac
 else
     dev=$usb/$2
     matches "$dev" 0104 || exit 1

@@ -300,7 +300,7 @@ OrbiterAvatar PlatAvatar
     animate_always : true
 
     func on_state [ m: i32 ]
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ orb ]
             # the one avatar: the state of the agent it stands for
             who : string orb.plat_agent[]
@@ -645,7 +645,7 @@ element PlatformView
 
     func render [] -> Elements
         t : Elements []
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ !orb ] return t
         for [ nm: string ] in orb.plat_names[]
             t[ 'pav_{nm}' ] = PlatAvatar [ agent: nm, topmost: false,
@@ -653,7 +653,7 @@ element PlatformView
         return t
 
     func draw [ w: Window ]
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ !orb || !bounds || bounds.w < 2.0 ] return
         # faded out: nothing drawn, no frame asked
         if [ !shown && opacity <= 0.001 ] return

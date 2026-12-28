@@ -8,7 +8,7 @@ Group SystemBar
     public blur : BlurGround []
     # its menus from orbiter, read as it renders (after the panes)
     public func render [] -> Elements
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         return (orb) ? orb.system_els[] : null
     style : CSS {
         layers.sys:
@@ -115,17 +115,6 @@ element DockRow
             vec2f [ 0.5, 0.5 ], vec2f [ 0.0, 0.0 ], Overflow.ellipsis,
             null, true ]
         cv.set_font[ null ]
-
-# the clock's words, in the bar's middle
-element SystemClock
-    no_cache : true
-    style : CSS {
-        layers.face:
-            label_color: #e8e8ee
-            label_size: 17
-            label_font: 'fonts/BarlowCondensed-Regular.ttf'
-            label_align: 0.5 0.5
-    }
 
 # the system bar's height in units; a phone's 15% more (its camera
 # sits in the screen's top edge)
@@ -273,7 +262,7 @@ Button BarSignal
             h: bounds.h ], vec2f [ 0.0, 0.5 ], vec2f [ 0.0, 0.0 ],
             Overflow.ellipsis, null, true ]
         cv.set_font[ null ]
-        o : cast orbiter [ w.app_object ]
+        o : orb_of[ w ]
         if [ o && abs[ o.sig_w - want ] > 0.5 ]
             o.sig_w   = want
             w.restyle = true
@@ -332,7 +321,7 @@ element TipLine
                 if [ bb.tip ] t = bb.tip
         # no tip: the window's app's state (not painted in the window)
         if [ t.count == 0 ]
-            o : cast orbiter [ w.app_object ]
+            o : orb_of[ w ]
             av : AppView (o) ? o.pane_av[ o.pane_index_of[ a ] ] : null
             st : string (av) ? av.status_text[] : null
             if [ st ] t = st
@@ -382,7 +371,7 @@ BarButton MenuTop
         # holds the press (this tab goes as the member shows), so it
         # still drags
         if [ member >= 0 && ev.mouse.button == 0 ]
-            orb : cast orbiter [ (ux) ? ux.app_object : null ]
+            orb : orb_of[ ux ]
             if [ orb ] orb.tab_hold[ member ]
             held = false
             return
@@ -393,7 +382,7 @@ BarButton MenuTop
 
     # a menu open: moving onto this name opens its menu
     public func on_move [ ev: Event ]
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ held && orb ]
             dx : f32 [ ev.mouse.delta.x ]
             dy : f32 [ ev.mouse.delta.y ]
@@ -411,7 +400,7 @@ BarButton MenuTop
         if [ !held ] return
         held = false
         ux.release_capture[ a ]
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ drags && orb ] orb.tab_drop[ pane ]
         drags = false
 
@@ -435,7 +424,7 @@ Layer TabProgress
 BarButton BarCrumb
     # a path's drawer open: moving onto this piece opens its own
     public func on_move [ ev: Event ]
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ orb ] orb.crumb_hover[ a ]
     # its folder (or file), its pane (-1 the navigator's), and whether
     # it is a pane's file (its drawers list files too)
@@ -493,7 +482,7 @@ BarButton BarTitle
     # the field edits, then orbiter reads it (Enter, Esc)
     func on_key [ ev: Event ]
         field_key[ a, ev ]
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ orb ] orb.on_key[ ev ]
         ev.no_default = true
 
@@ -515,7 +504,7 @@ BarButton BarFind
     }
 
     func on_key [ ev: Event ]
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ ev.key.state && i32[ ev.key.unicode ] == 256 ]
             if [ orb ] orb.bar_find_end[]
             ev.no_default = true
@@ -526,7 +515,7 @@ BarButton BarFind
 
     func on_char [ ev: Event ]
         field_char[ a, ev ]
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ orb ] orb.bar_find_changed[ edit ]
         ev.no_default = true
 
@@ -548,19 +537,6 @@ Layer BarMeasure
             bt.site_w   = sw
             bt.domain_w = dw
             if [ bt.ux ] bt.ux.restyle = true
-
-# the site's name in the bar's title; a press is the title's
-element BarText
-    ghost : true
-    style : CSS {
-        layers.face:
-            label_color: #e8e8ee
-            label_size: 17
-            label_font: 'fonts/BarlowCondensed-Regular.ttf'
-            label_align: 0.0 0.5
-            # cut, not ellipsized: the mask fades its end
-            label_overflow: clip
-    }
 
 # the site's domain at the title's right: yellow over https, else
 # grey
@@ -655,7 +631,7 @@ element MenuPanel
 
     public func on_click [ ev: Event ]
         e : cast element [ ev.origin ]
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ !e || !orb ] return
         # an entry's second part: its own action
         if [ e inherits TraySide ]
@@ -675,7 +651,7 @@ MenuPanel DocsPanel
     public func render [] -> Elements
         t : Elements []
         if [ !items || !bounds || !ux ] return t
-        o : orbiter cast orbiter [ ux.app_object ]
+        o : orb_of[ ux ]
         fl : bool [ filter && filter.count > 0 ]
         t[ 'strip' ] = DocStrip [ items: items, filter: filter,
             lit: lit, pane: (o) ? o.active_pane : 0,
@@ -757,11 +733,8 @@ element DocStrip
             fill_color: #ffffff26
     }
 
-    func orb [] -> orbiter
-        return cast orbiter [ (ux) ? ux.app_object : null ]
-
     func pinned [] -> bool
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         return (o) ? o.doc_pinned[ pane ] : false
 
     # a tab's width and the gap after it, in px
@@ -889,7 +862,7 @@ element DocStrip
 
     public func on_click [ ev: Event ]
         e : cast element [ ev.origin ]
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ !e || !o || !items ] return
         if [ e inherits DocPin ]
             o.doc_pin[ pane, !pinned[] ]
@@ -954,7 +927,7 @@ element DocSeam
         cv.restore[]
 
     public func tick [ w: Window ]
-        o : orbiter cast orbiter [ w.app_object ]
+        o : orb_of[ w ]
         if [ o ] o.doc_ease[ pane, w.frame_factor ]
 
     func on_press [ ev: Event ]
@@ -968,7 +941,7 @@ element DocSeam
             ux.seam_cursor[ 2 ]
             cursor_on = true
         if [ !dragging || !parent ] return
-        o : orbiter cast orbiter [ ux.app_object ]
+        o : orb_of[ ux ]
         if [ !o ] return
         wo : vec2f ux.win_origin[ parent ]
         hp : f32 [ ux.mouse.y - (wo.y + top) ]
@@ -1086,7 +1059,7 @@ Layer DrawerGround
         dr : cast MenuDrawer [ parent ]
         w : Window parent.ux
         if [ !dr || !w || !w.root || !w.root.bounds ] return
-        orb : cast orbiter [ w.app_object ]
+        orb : orb_of[ w ]
         # over the main menu: its background as it is, never taken
         # again (the screen now holds the menu)
         b : ReduceBlur (orb && !(dr inherits SystemDrawer))
@@ -1243,7 +1216,7 @@ element MenuPage
 
     public func on_click [ ev: Event ]
         e : cast element [ ev.origin ]
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ !e || !orb || !(e inherits TrayRow) ] return
         row : cast TrayRow [ e ]
         if [ info ] orb.app_info_pick[ row.entry ]
@@ -1312,24 +1285,21 @@ element SysStrip
                 area: l0 t0 r0 h1px
     }
 
-    func orb [] -> orbiter
-        return cast orbiter [ (ux) ? ux.app_object : null ]
-
     func most [] -> f32
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ !o || !bounds ] return 0.0
         m : f32 [ f32[ o.sys_strip_ids[].count ] * o.strip_cell[]
             - ((use_mobile) ? bounds.w : bounds.h) ]
         return (m > 0.0) ? m : 0.0
 
     public func render [] -> Elements
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         return (o) ? o.sys_strip_els[ shift ] : null
 
     public func tick [ w: Window ]
         # its scroll is orbiter's (it crosses a reload): taken at the
         # start, kept after
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ o && !took ]
             took  = true
             shift = o.strip_shift
@@ -1381,7 +1351,7 @@ element SysStrip
         drag : bool [ moved ]
         held : bool [ grab >= 0.0 ]
         grab = -1.0
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ !held ] return
         # the strip's press: nothing under it hears its release
         ev.no_default     = true
@@ -1545,7 +1515,7 @@ element DictBox
         k : i32 [ ev.key.unicode ]
         mod : bool [ ev.key.ctrl || ev.key.meta ]
         t : string [ (edit) ? edit : '' ]
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ k == 257 || k == 335 ]
             if [ mod && orb ] orb.dict_pick[ 'pgo' ]
             el put[ "\n" ]

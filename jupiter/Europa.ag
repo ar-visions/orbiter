@@ -988,15 +988,14 @@ Backdrop Europa
         # surface flyover like enceladus: ice fills the frame at low
         # orbit and jupiter hangs above the limb ahead
         time : 0.0 - ux.time * 730.0
-        if [ time == 0.0 ] time = -54.0
         a_t      : f32 [ (vantage == OrbitView.low)  ? 0.25 :
             (vantage == OrbitView.high) ? 0.70 : 2.60 ]
         if [ e_cur == 0.0 ] e_cur = a_t
         e_cur = filter_n[ e_cur, a_t, 0.08, ux.frame_factor ]
         altitude : f32 [ e_cur ]
         eye_dist : f32 [ 1.0 + altitude ]
-        t_deg    : f32 [ (angle == ViewAngle.flat)   ? 0.0 :
-            (angle == ViewAngle.angled) ? 60.0 : 76.0 ]
+        t_deg : f32 [ (angle == ViewAngle.flat) ? 42.0 :
+            (angle == ViewAngle.angled) ? 48.0 : 53.0 ]
         if [ p_cur == 0.0 && !p_set ] p_cur = t_deg
         p_set    = true
         p_cur    = filter_n[ p_cur, t_deg, 0.08, ux.frame_factor ]
@@ -1123,35 +1122,23 @@ Backdrop Europa
         sky.gain  = 0.45
         sky.time  = ux.time * 60000.0
 
-        # jupiter fixed in the sky above the limb, huge and near
-        # upright — the offset rides the SAME orbit rotation as the
-        # eye or the camera walks away from it
-        rise   : f32 [ radians[ 14.0 ] ]
-        aim    : f32 [ tilt + rise ]
-        s_dist : f32 [ 24.0 ]
-        sx    : f32 [ 0.0 - s_dist * sin[ aim ] ]
-        sz    : f32 [ eye_dist - s_dist * cos[ aim ] ]
-        s_off  : vec3f [ co * sx + so * sz, 0.0,
-                         (0.0 - so) * sx + co * sz ]
-        s_sc   : vec3f [ 11.0, 11.0, 11.0 ]
-        s_axis : vec4f [ 0.0, 0.0, 1.0, radians[ -3.0 ] ]
-        sq     : quatf [ s_axis ]
-        s_tip  : vec4f [ 1.0, 0.0, 0.0, radians[ 8.0 ] ]
-        sq3    : quatf [ s_tip ]
-        # ONE EIGHTH the old 6000: a gas giant that turned once every
-        # fifteen seconds at ludacrous, while its lit face took minutes
-        # to move, read as a spinning ball under a fixed lamp
-        s_spin : vec4f [ 0.0, 1.0, 0.0, radians[ ux.time * 375.0 ] ]
-        sq2    : quatf [ s_spin ]
+        # The north pole points away from the ice.
+        rise : f32 [ radians[ 8.0 ] ]
+        aim : f32 [ orbit_a + tilt + rise ]
+        s_off : vec3f [ _eye.x - 20.0 * sin[ aim ], 0.0,
+                        _eye.z - 20.0 * cos[ aim ] ]
+        face : quatf [ vec4f [ 0.0, 1.0, 0.0, aim ] ]
+        pole : quatf [ vec4f [ 0.0, 0.0, 1.0, radians[ 93.1 ] ] ]
+        spin : quatf [ vec4f [ 0.0, 1.0, 0.0,
+                               radians[ 50.0 + ux.time * 375.0 ] ] ]
         sm : mat4f.identity[]
         sm = sm.translate[ s_off ]
-        sm = sm.rotate   [ sq3 ]
-        sm = sm.rotate   [ sq ]
-        sm = sm.rotate   [ sq2 ]
-        sm = sm.scale    [ s_sc ]
-        jup.model    = sm
-        jup.view     = _view
-        jup.proj     = _proj
-        jup.gain     = 0.75
+        sm = sm.rotate[ face ]
+        sm = sm.rotate[ pole ]
+        sm = sm.rotate[ spin ]
+        jup.model = sm.scale[ vec3f [ 2.2, 2.057, 2.2 ] ]
+        jup.view = _view
+        jup.proj = _proj
+        jup.gain = 1.25
         jup.cam_pos  = vec4f [ _eye.x, _eye.y, _eye.z, 1.0 ]
         jupiter_look[ jup, ux.time ]

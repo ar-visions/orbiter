@@ -285,7 +285,8 @@ class AppView
         if [ ready && lang_told != lv ]
             host_post2[ slot, 1, i32[ HM.language ], lv, 0, 0 ]
             lang_told = lv
-        for [ i: i32 0, i < 16, i += 1 ]
+        # One reply can span most of the 1024 messages.
+        for [ i: i32 0, i < 1024, i += 1 ]
             t : i32 [ host_poll2[ slot, 0 ] ]
             if [ t == 0 ] break
             if [ t == i32[ HM.lock ] ]
@@ -1124,7 +1125,7 @@ class AppView
     # what the shell should SAY about this app right now. null once it
     # is up and drawing — waiting blind is the thing this exists to stop
     func status_text [] -> string
-        if [ held ] return 'not running: play to run it'
+        if [ held ] return null
         if [ ended ]
             nt : string [ (note && note.count > 0) ? note : 'exited' ]
             return (failed[]) ? '{nt}: F5 or play to run again'

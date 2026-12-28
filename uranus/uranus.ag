@@ -503,6 +503,7 @@ Backdrop Uranus
                 storm.id = id
                 storm.ux = ux
                 storm.vk = vk
+            storm.angle = angle
             storm.speed = speed
             storm.draw[ w ]
             # the storm is never mounted: the planet owns its picture
@@ -534,9 +535,8 @@ Backdrop Uranus
         aspect : f32 [
             (ux.height > 0) ? f32[ ux.width ] / f32[ ux.height ]
             : 1.7778 ]
-        e_t    : f32 [ (vantage == OrbitView.low)  ? 2.20 :
-                       (vantage == OrbitView.high) ? 2.90 :
-                       (vantage == OrbitView.far)  ? 4.10 : 5.80 ]
+        e_t : f32 [ (vantage == OrbitView.high) ? 10.8 :
+                    (vantage == OrbitView.far) ? 15.5 : 22.0 ]
         if [ e_cur == 0.0 ] e_cur = e_t
         e_cur = filter_n[ e_cur, e_t, 0.08, ux.frame_factor ]
         p_t    : f32 [ (angle == ViewAngle.flat)   ? 0.0 :
@@ -560,8 +560,7 @@ Backdrop Uranus
         _eye   : vec3f [ e_d * sin[ pl ], e_d * p_cur, e_d * cos[ pl ] ]
         _tgt   : vec3f [ 0.0,  0.0,  0.0  ]
         _up    : vec3f [ 0.0, -1.0,  0.0  ]
-        _proj  : mat4f.perspective[ radians[ 55.0 ], aspect, 0.01,
-                                    90.0 ]
+        _proj : globe_projection[ 24.0, aspect ]
         _view  : mat4f.look_at    [ _eye, _tgt, _up ]
 
         # uranus turns in 17 hours, and RETROGRADE -- negative rate
@@ -752,5 +751,4 @@ expect func t_uranus_vantage [] -> bool
 # the pictures for orbiter's scene picker; last, after the bakes
 export func uranus_thumbs []
     names : vec string [] [ 'Uranus' ]
-    dir   : path '../{share_name}/thumbs'
-    scene_thumbs_for[ names, dir ]
+    scene_thumbs_for[ names, share_name ]

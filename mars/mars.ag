@@ -1525,5 +1525,4 @@ Backdrop Mars
 # the pictures for orbiter's scene picker; last, after the bakes
 export func mars_thumbs []
     names : vec string [] [ 'Mars' ]
-    dir   : path '../{share_name}/thumbs'
-    scene_thumbs_for[ names, dir ]
+    scene_thumbs_for[ names, share_name ]

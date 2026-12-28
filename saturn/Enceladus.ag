@@ -645,15 +645,14 @@ Backdrop Enceladus
         # frame at low orbit and saturn hangs above the limb.
         # negative rate: the gaze leads the motion — flying FORWARD
         time : 0.0 - ux.time * 1460.0
-        if [ time == 0.0 ] time = -54.0
         a_t      : f32 [ (vantage == OrbitView.low)  ? 0.25 :
             (vantage == OrbitView.high) ? 0.70 : 2.60 ]
         if [ e_cur == 0.0 ] e_cur = a_t
         e_cur = filter_n[ e_cur, a_t, 0.08, ux.frame_factor ]
         altitude : f32 [ e_cur ]
         eye_dist : f32 [ 1.0 + altitude ]
-        t_deg    : f32 [ (angle == ViewAngle.flat)   ? 0.0 :
-            (angle == ViewAngle.angled) ? 60.0 : 76.0 ]
+        t_deg : f32 [ (angle == ViewAngle.flat) ? 42.0 :
+            (angle == ViewAngle.angled) ? 48.0 : 53.0 ]
         if [ p_cur == 0.0 && !p_set ] p_cur = t_deg
         p_set    = true
         p_cur    = filter_n[ p_cur, t_deg, 0.08, ux.frame_factor ]
@@ -721,46 +720,39 @@ Backdrop Enceladus
         plume.time    = ux.time * 60000.0
         plume.cam_pos = vec4f [ _eye.x, _eye.y, _eye.z, 1.0 ]
 
-        # saturn fixed in the sky above the limb, darker, near edge-on.
-        # the offset must ride the SAME orbit rotation as the eye or
-        # the camera walks away from it and it slides off-frame
-        rise   : f32 [ radians[ 14.0 ] ]
-        aim    : f32 [ tilt + rise ]
-        s_dist : f32 [ 24.0 ]
-        sx    : f32 [ 0.0 - s_dist * sin[ aim ] ]
-        sz    : f32 [ eye_dist - s_dist * cos[ aim ] ]
-        s_off  : vec3f [ co * sx + so * sz, 0.0,
-                         (0.0 - so) * sx + co * sz ]
-        s_sc   : vec3f [ 8.5, 8.5, 8.5 ]
-        s_axis : vec4f [ 0.0, 0.0, 1.0, radians[ -22.0 ] ]
-        sq     : quatf [ s_axis ]
-        s_tip  : vec4f [ 1.0, 0.0, 0.0, radians[ 8.0 ] ]
-        sq3    : quatf [ s_tip ]
+        # Keep Saturn and its rings clear of the ice.
+        aim : f32 [ orbit_a + tilt + radians[ 10.0 ] ]
+        s_off : vec3f [ _eye.x - 20.0 * sin[ aim ], 0.0,
+                        _eye.z - 20.0 * cos[ aim ] ]
+        s_sc : vec3f [ 2.95, 2.95, 2.95 ]
+        lean : quatf [ vec4f [ 0.0, 0.0, 1.0, radians[ 105.0 ] ] ]
+        face : quatf [ vec4f [ 0.0, 1.0, 0.0,
+                              aim - radians[ 19.0 ] ] ]
         s_spin : vec4f [ 0.0, 1.0, 0.0, radians[ ux.time * 9000.0 ] ]
         sq2    : quatf [ s_spin ]
         sm : mat4f.identity[]
         sm = sm.translate[ s_off ]
-        sm = sm.rotate   [ sq3 ]
-        sm = sm.rotate   [ sq ]
+        sm = sm.rotate[ face ]
+        sm = sm.rotate[ lean ]
         sm = sm.rotate   [ sq2 ]
         sm = sm.scale    [ s_sc ]
         saturn.model    = sm
         saturn.view     = _view
         saturn.proj     = _proj
-        saturn.gain     = 0.75
+        saturn.gain     = 1.20
         saturn.cam_pos  = vec4f [ _eye.x, _eye.y, _eye.z, 1.0 ]
         saturn.time     = ux.time * 60000.0
 
-        r_sc : vec3f [ 19.8, 0.02, 19.8 ]
+        r_sc : vec3f [ 6.86, 0.006, 6.86 ]
         rm : mat4f.identity[]
         rm = rm.translate[ s_off ]
-        rm = rm.rotate   [ sq3 ]
-        rm = rm.rotate   [ sq ]
+        rm = rm.rotate[ face ]
+        rm = rm.rotate[ lean ]
         rm = rm.scale    [ r_sc ]
         rings.model   = rm
         rings.view    = _view
         rings.proj    = _proj
-        rings.gain    = 0.8
+        rings.gain    = 1.40
         rings.cam_pos = vec4f [ _eye.x, _eye.y, _eye.z, 1.0 ]
         # SATURN'S OWN, the two numbers that were inline in the
         # shader: D-ring inner 74500 over F-ring outer 140220, and

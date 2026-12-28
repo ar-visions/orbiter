@@ -25,17 +25,19 @@ func orbiter.pane_av [ pi: i32 ] -> AppView
     if [ win_iid[ pi ] < 0 ] return null
     return instance_by[ win_iid[ pi ] ]
 
-# its app in front (not its code): always, but in edit mode
-func orbiter.pane_live [ pi: i32 ] -> bool
-    av : AppView pane_av[ pi ]
-    if [ !av ] return false
-    if [ !av.edited && !av.ended ] return true
-    return !win_edit || pi >= win_edit.count || !win_edit[ pi ]
+func orbiter.front_app [ pi: i32 ] -> AppView
+    av : pane_av[ pi ]
+    if [ av && (av.edited || av.ended) && win_edit
+         && pi < win_edit.count && win_edit[ pi ] ]
+        return null
+    return av
 
-# its app in front takes the bar's search
+func orbiter.pane_live [ pi: i32 ] -> bool
+    return front_app[ pi ] != null
+
 func orbiter.pane_searches [ pi: i32 ] -> bool
-    av : AppView pane_av[ pi ]
-    return av && av.slot > 0 && pane_live[ pi ] && av.searches
+    av : front_app[ pi ]
+    return av && av.slot > 0 && av.searches
 
 # the window's app, its front kept
 func orbiter.pane_set_av [ pi: i32, av: AppView ]
@@ -99,6 +101,7 @@ func orbiter.win_drop [ pi: i32 ]
 
 # the app in a window: its frames and its input, nothing else
 element AppPane
+    direct_draw : true
     public pane : i32
     # the app's picture last shown: a new one repaints
     intern seen : i32 [ -1 ]
@@ -113,11 +116,8 @@ element AppPane
     intern mx : i32
     intern my : i32
 
-    func orb [] -> orbiter
-        return cast orbiter [ (ux) ? ux.app_object : null ]
-
     func av [] -> AppView
-        o : orb[]
+        o : orb_of[ ux ]
         return (o) ? o.pane_av[ pane ] : null
 
     public func tick [ w: Window ]
@@ -157,7 +157,7 @@ element AppPane
         if [ w.pause_for != a ] return
         v : av[]
         # orbiter's own step is paused: what the app senses runs on
-        o : orb[]
+        o : orb_of[ ux ]
         if [ o ] o.sense_tick[]
         # Escape always takes it off the screen, whatever the app
         # does with keys: no app holds the whole screen against you
@@ -271,14 +271,14 @@ element AppPane
     func on_char [ ev: Event ]
         v : av[]
         if [ !v || v.held || v.ended ] return
-        o : orb[]
+        o : orb_of[ ux ]
         if [ o && o.nav_driven[] == v && o.nav_type_char[ ev ] ] return
         v.on_text[ ev ]
 
     func on_key [ ev: Event ]
         v : av[]
         if [ !v || v.held || v.ended ] return
-        o : orb[]
+        o : orb_of[ ux ]
         if [ o && o.nav_driven[] == v && o.nav_type_key[ ev ] ] return
         # ctrl / cmd + s with no file yet: the save dialog, as the
         # menu's Save (the app cannot open one)

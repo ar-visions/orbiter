@@ -46,11 +46,30 @@ func orbiter.provider_send [ ae: AppEntry, ln: string ]
 # every machine)
 func orbiter.sense_pick [ ae: AppEntry ] -> string
     if [ service_is_on[ ae.name ] ] return 'here'
-    for [ d: DeviceEntry ] in device_catalog[ path.path_startup[] ]
+    peers : device_catalog[ path.path_startup[] ]
+    shared : path '{silver_tree[]}/devices.agi'
+    if [ shared.exists[] ]
+        read_devices[ shared.load[ typeid[ string ], null ],
+                      shared, peers ]
+    for [ d: DeviceEntry ] in peers
         if [ !d.host.count ] continue
-        m : Machine [ host: d.host, ssh_opts: device_ssh[ d.name ] ]
-        for [ s: Software ] in m.software[]
-            if [ s.name == ae.name && s.on && s.built ] return d.name
+        host : d.host
+        opts : device_ssh[ d.name ]
+        if [ host.starts_with[ 'fe80:' ] && opts.count > 0 ]
+            tool : path '{orbiter_root[]}/os-bootstrap/pi-ssh.sh'
+            key : device_key[ d.name ]
+            kf : path '{install_root[]}/var/ssh/{key}.known'
+            if [ tool.exists[] ]
+                pick : 'sh {tool.shell_escape[]} {key}'
+                q : '{pick} {kf.shell_escape[]}'
+                found : machine_lines[ q ]
+                if [ found.count == 1 ] host = found[ 0 ]
+        m : Machine [ host: host, ssh_opts: opts ]
+        for [ s: Software ] in m.remote_services[]
+            if [ s.name != ae.name || !s.on || !s.built ] continue
+            if [ !sense_peers ] sense_peers = map string [ string ] []
+            sense_peers[ '{d.name}' ] = '{host}'
+            return d.name
     return ''
 
 # the socket a device's provider sends to: ours, carried by ssh
@@ -58,28 +77,37 @@ func orbiter.sense_far [] -> string
     hn : path '/etc/hostname'
     h : string hn.load[ typeid[ string ], null ]
     if [ !h ] h = 'pc'
-    return '/tmp/orbiter-sense-{h.trim[]}.sock'
+    return '/tmp/orbiter-sense-{h.trim[]}-{getpid[]}.sock'
 
 # ssh to a device: its options, more of them, then the host
 func orbiter.sense_ssh_with [ dev: string, more: string ] -> string
     op : '-o BatchMode=yes -o ConnectTimeout=5 {device_ssh[ dev ]}'
-    return 'ssh {op} {more} -- {device_host[ dev ]}'
+    host : string [ (sense_peers && sense_peers.contains[ dev ])
+                    ? sense_peers[ dev ] : device_host[ dev ] ]
+    return 'ssh {op} {more} -- {host}'
 
 func orbiter.sense_ssh [ dev: string ] -> string
     return sense_ssh_with[ dev, '' ]
+
+# One tunnel per Orbiter process and device.
+func orbiter.sense_control [ dev: string ] -> string
+    rt : string getenv[ 'XDG_RUNTIME_DIR' ]
+    if [ !rt ] rt = '/run/user/{getuid[]}'
+    return '-S {rt}/sense-{getpid[]}-{device_key[ dev ]}.sock'
 
 # the ssh that carries the device's readings to our socket
 func orbiter.sense_tunnel [ dev: string ] -> string
     rt : string getenv[ 'XDG_RUNTIME_DIR' ]
     if [ !rt ] rt = '/run/user/{getuid[]}'
     ka : '-o ServerAliveInterval=5 -o ServerAliveCountMax=2'
-    op : '-N -o ExitOnForwardFailure=yes {ka}'
+    op : '-MT -o ExitOnForwardFailure=yes {ka}'
     fw : '-R {sense_far[]}:{rt}/trinity-orbiter.sock'
-    return sense_ssh_with[ dev, '{op} {fw}' ]
+    return sense_ssh_with[ dev, '{op} {sense_control[ dev ]} {fw}' ]
 
-# the ssh itself (its line starts with ssh), not a shell naming it
 func orbiter.sense_tunnel_up [ dev: string ] -> bool
-    c : command [ 'pgrep -f -- "^ssh .*-R {sense_far[]}:" > /dev/null' ]
+    op : '{sense_control[ dev ]} -O check'
+    check : sense_ssh_with[ dev, op ]
+    c : command [ '{check} > /dev/null 2>&1' ]
     return c.exec[ false ] == 0
 
 # the provider on the device told, without waiting: our socket
@@ -89,7 +117,7 @@ func orbiter.sense_lease [ dev: string, ae: AppEntry ]
     rt : '${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}'
     sk : '{rt}/trinity-{ae.name}.sock'
     sv : '/src/silver/install/bin/service {ae.name}'
-    up : '{sv} status | grep -q enabled'
+    up : 'test -S {sense_far[]} && {sv} status | grep -q enabled'
     up = '{up} && {{ {sv} status > /dev/null || {sv} run; }} &&'
     ln : string 'app join 0 {sense_far[]}'
     rq : string {
@@ -105,18 +133,16 @@ func orbiter.sense_lease [ dev: string, ae: AppEntry ]
     c : command [ rq.trim[] ]
     c.exec[ false ]
 
-# a provider no longer sensed where it ran: ended there, its
-# switch as it was
+# Other machines may still be using the same provider.
 func orbiter.sense_end [ ae: AppEntry, wh: string ]
     if [ wh == 'here' ]
         service_cmd[ ae.name, 'end' ]
     el [ wh.count > 0 ]
-        k : command [ 'pkill -f -- "^ssh .*-R {sense_far[]}:"' ]
-        k.exec[ false ]
-        sv : '/src/silver/install/bin/service {ae.name} end'
-        e : command [ '{sense_ssh[ wh ]} {sv} > /dev/null 2>&1 &' ]
-        e.exec[ false ]
-    log 'orbiter: {ae.name} ended: no app senses it'
+        op : '{sense_control[ wh ]} -O exit'
+        close : sense_ssh_with[ wh, op ]
+        cmd : command [ '{close} > /dev/null 2>&1' ]
+        cmd.exec[ false ]
+    log 'orbiter: no local app needs {ae.name}'
 
 # each second: every provider where an app senses it, nowhere
 # else; it sends its readings to our socket (here, or through the
@@ -136,6 +162,7 @@ func orbiter.sense_tick []
             if [ wh.count > 0 && wh != 'none' ] sense_end[ ae, wh ]
             if [ wh.count > 0 ] sense_where.rm[ '{ae.name}' ]
             continue
+        if [ wh == 'none' && tell ] wh = ''
         if [ wh.count == 0 ]
             wh = sense_pick[ ae ]
             if [ wh.count == 0 ] wh = 'none'
@@ -151,10 +178,21 @@ func orbiter.sense_tick []
                     'app join 0 {rt}/trinity-orbiter.sock\n' ]
             continue
         # one start at a time: a second's rm took the first's socket
-        if [ !sense_tunnel_up[ wh ] && now - sense_dial > 10000 ]
+        if [ sense_tunnel_up[ wh ] ]
+            if [ tell ] sense_lease[ wh, ae ]
+        el [ now - sense_dial > 10000 ]
             sense_dial = now
             fr : string '{sense_ssh[ wh ]} rm -f {sense_far[]}'
-            t : command [ '({fr}; exec {sense_tunnel[ wh ]}) '
-                + '> /dev/null 2>&1 &' ]
+            # Quitting Orbiter also closes its SSH connection.
+            link : string {
+                (
+                    {fr} || exit 1
+                    while kill -0 {getpid[]}; do
+                        echo . || break
+                        sleep 1
+                    done | {sense_tunnel[ wh ]} \
+                        'bash -c "while read -rt 6; do :; done"'
+                ) > /dev/null 2>&1 &
+            }
+            t : command [ link.trim[] ]
             t.exec[ false ]
-        if [ tell ] sense_lease[ wh, ae ]

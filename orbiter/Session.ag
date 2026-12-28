@@ -18,9 +18,6 @@ func orbiter.session_follow []
     session_saved_at = now
     save_session[]
 
-func orbiter.cache_dir [] -> path
-    return path.path_storage[ 'orbiter' ]
-
 func orbiter.save_session []
     # setup has no session of its own to keep
     if [ install ] return
@@ -32,7 +29,7 @@ func orbiter.save_session []
             && open_files[slot] ]
             e_ : Editor pane_at[ i ]
             # a running app is not the session's: never relaunched
-            if [ pane_live[ i ] && pane_av[ i ] ] continue
+            if [ pane_live[ i ] ] continue
             sel_ : vec2i [ x: (e_) ? e_.sel_line : 0,
                 y: (e_) ? e_.sel_col : 0 ]
             panes.push[ pane_state [
@@ -95,7 +92,6 @@ func orbiter.load_settings []
         for [ p: Project, name: string ] in projects
             p.root = resolve_local[ p.root ]
             if [ p.cwd ] p.cwd = resolve_local[ p.cwd ]
-    sync_targets[]
     if [ projects ]
         log 'loaded {projects.count} projects:'
         for [ p: Project, name: string ] in projects
@@ -106,23 +102,9 @@ func orbiter.load_settings []
     el
         log 'loaded 0 projects (projects is null)'
 
-func orbiter.sync_targets []
-    target_names = vec string []
-    target_roots = vec path []
-    target_srcs  = vec path []
-    if [ !projects ]
-        return
-    for [ p: Project, name: string ] in projects
-        target_names += name
-        target_roots += p.root
-        target_srcs  += p.root
-
 func orbiter.refresh_frames []
     dv : active_debugger[]
     frame_cache = (dv) ? dv.read_frames[] : null
-
-func orbiter.last_editor_pane [] -> i32
-    return editor_slots.count - 1
 
 # a cached element repaints only when it is itself marked: every
 # console in the tree, since a session's bytes just moved
@@ -159,9 +141,10 @@ func orbiter.snap_window [ w: Window ] -> string
 func orbiter.sync_volume []
     vs_ : VolumeSlider find_volume[]
     av_ : AppView active_app[]
-    # the machine's level: read now and then (others change it)
+    # Only the system controls show the machine's level.
     now_ : i64 [ epoch_millis[] ]
-    if [ now_ - master_read_ms > 1000 ]
+    if [ now_ - master_read_ms > 1000
+         && ((vs_ && !av_) || find_el[ a, 'snd_out' ]) ]
         master_read_ms = now_
         mvf : f32 [ 0.0 ]
         mmu : i32 [ 0 ]
@@ -352,30 +335,15 @@ func orbiter.default_read [ sp_: string ] -> Prop
             return p
     return null
 
-# a running instance's bare argument, from its own props, when
-# it may be set while it runs
 func orbiter.live_arg_of [ av: AppView ] -> Prop
-    if [ !av.props || av.props.count == 0 ]
-        return (av.app_mod) ? live_default[ av.app_mod ] : null
-    # read once a props answer: asked for every tab, every frame
-    if [ av.live_of && av.live_of == av.props ] return av.live_arg
-    av.live_of  = av.props
-    av.live_arg = null
-    lp : LaunchProps []
-    Au.parse_agi[ null, av.props.chars, lp ]
-    if [ !lp.props ] return null
-    for [ q: Prop ] in lp.props
-        if [ q.type == 'resource' || q.access == 'default' ]
-            av.live_arg = (prop_live[ q ]) ? q : null
-            return av.live_arg
-    return null
-
-func orbiter.live_default [ mod: string ] -> Prop
-    p : Prop default_prop[ mod ]
-    if [ !p || !p.meta ] return null
-    for [ q: string ] in p.meta
-        if [ q == 'Live' ] return p
-    return null
+    if [ !av.props || !av.props.count ]
+        p : (av.app_mod) ? default_prop[ av.app_mod ] : null
+        return (prop_live[ p ]) ? p : null
+    if [ av.live_of != av.props ]
+        av.live_of = av.props
+        arg : default_read[ av.props ]
+        av.live_arg = (prop_live[ arg ]) ? arg : null
+    return av.live_arg
 
 func orbiter.set_display [ pi: i32, av: AppView, d: i32 ]
     old : i32 [ av.display ]
@@ -507,33 +475,6 @@ func orbiter.set_pane_view [ ed: Editor, nm: string ]
     ed.view_name = nm
     ed.load_file[]
     exit_find_mode[]
-
-func orbiter.set_active [ idx: i32 ]
-    active_idx = idx
-
-func orbiter.sync_tabs []
-    win : ux
-    tb  : element win.root.elements['toolbar']
-    if [ !tb ] return
-    nav : element tb.elements['source_nav']
-    if [ !nav ] return
-    for [ i: i32 0, i < target_names.count, i += 1 ]
-        name : string target_names[i]
-        op   : Option nav.elements[name]
-        if [ op ]
-            op.selected = active_target == name &&
-                active_panel != 'config'
-    sys : Option nav.elements['system']
-    if [ sys ]
-        sys.selected = active_target == 'system' &&
-            active_panel != 'config'
-    cfg : Option nav.elements['config']
-    if [ cfg ] cfg.selected = active_panel == 'config'
-    win.restyle = true
-
-func orbiter.sync_active []
-    win : ux
-    if [ win ] win.restyle = true
 
 # side by side, dragged toward its neighbour: the two swap places
 # (false with no docked neighbour that way)

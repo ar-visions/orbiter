@@ -690,6 +690,7 @@ element Bootstrap
     mutable pi_name        : string [ 'orbiter-pi' ]
     # the services the Pi starts by itself, picked on its page
     mutable pi_services    : vec string
+    mutable pi_choices     : vec string
     # the phone page: what is on USB, said; a check-only install
     mutable phone_word     : string
     mutable phone_ok       : bool
@@ -1114,11 +1115,17 @@ element Bootstrap
     # a shell line, its output said; true when it worked
     # a shell's quoting of a line: inside '', each ' as '\''
     func quoted [ cmd: string ] -> string
-        out : string ''
+        out : string [ alloc: cmd.count + 3 ]
+        out.push[ '\'' ]
         for [ i: i32 0, i < cmd.count, i += 1 ]
-            ch : cmd.mid[ i, 1 ]
-            out = (ch == '\'') ? '{out}\'\\\'\'' : '{out}{ch}'
-        return '\'{out}\''
+            ch : cmd.chars[ i ]
+            if [ ch == '\'' ]
+                out.push[ '\'' ]
+                out.push[ '\\' ]
+                out.push[ '\'' ]
+            out.push[ ch ]
+        out.push[ '\'' ]
+        return out
 
     # where the running command's process id is kept
     func pid_file [] -> string
@@ -1190,10 +1197,29 @@ element Bootstrap
         el [ ln.count > 0 ] say[ ln ]
         return code
 
-    # a repo's branch at its newest commit, as a tarball kept in
-    # install/imports by that commit; offline, one kept before
+    func kept_tarball [ pre: string ] -> string
+        dir : path '{install}/imports'
+        files : dir.ls[ null, false ]
+        best : string ''
+        stamp : i64 [ 0 ]
+        if [ files ]
+            for [ f: path ] in files
+                name : f.filename[]
+                if [ !name.starts_with[ pre ]
+                    || !name.ends_with[ '.tar.gz' ] ] continue
+                when_at : f.modified_time[]
+                if [ when_at <= stamp || file_bytes[ '{f}' ] <= 0 ]
+                    continue
+                stamp = when_at
+                best = '{f}'
+        return best
+
+    # Preparing a card reuses the last complete download.
     func github_tarball [ repo: string, branch: string,
                           pre: string ] -> string
+        if [ job == 'pi' ]
+            kept : kept_tarball[ pre ]
+            if [ kept.count > 0 ] return kept
         api : 'https://api.github.com/repos/{repo}/commits/{branch}'
         sha : string ''
         cmd : 'env -u LD_LIBRARY_PATH curl -s --max-time 6 {api}'
@@ -1206,11 +1232,8 @@ element Bootstrap
             if [ ln.starts_with[ '"sha": "' ] ] sha = ln.mid[ 8, 40 ]
         if [ fh ] pclose[ fh ]
         if [ sha.count == 0 ]
-            d : path [ '{install}/imports' ]
-            have : d.ls[ null, false ]
-            if [ have ]
-                for [ f: path ] in have
-                    if [ f.filename[].starts_with[ pre ] ] return '{f}'
+            kept : kept_tarball[ pre ]
+            if [ kept.count > 0 ] return kept
             say[ '{repo} could not be reached' ]
             return ''
         cl : 'https://codeload.github.com/{repo}/tar.gz/{sha}'
@@ -2142,10 +2165,25 @@ element Bootstrap
         hc : cstr [ getenv[ "USER" ] ]
         who : string [ (hc != null) ? string [ hc ] : 'orbiter' ]
         steps : vec string []
-        steps.push[ 'rm -rf {work} && mkdir -p {st} {bt} {work}/ird' ]
+        # The card holds a private SSH host key.
+        steps.push[ 'rm -rf {work} && mkdir -m 700 -p {work}' ]
+        steps.push[ 'mkdir -p {st} {bt} {work}/ird' ]
         # no screen: what is only drawn or typed stays off
         drawn : ' scenes keyboard speech avatar wizard bootcube'
         arm_tree[ kd, st, steps, true, '{screen_apps[]}{drawn}' ]
+        # The ARM base lacks the wired network client.
+        pkg : 'dhcpcd-base_10.0.6-1ubuntu3.2_arm64.deb'
+        pool : 'https://ports.ubuntu.com/ubuntu-ports/pool/main/d'
+        deb : fetch[ pkg, '{pool}/dhcpcd/{pkg}' ]
+        if [ deb.count == 0 ] return ''
+        sum : 'b3ed9726443489be1cb2949c986ffd70' +
+              '145af6ec5507e41742b52397beaf8a43'
+        steps.push[ command {
+            echo "{sum}  {deb}" | sha256sum -c - &&
+            dpkg-deb --fsys-tarfile "{deb}" | tar -xf - -C "{st}"
+            ./usr/sbin/dhcpcd ./usr/lib/dhcpcd
+            ./usr/share/doc/dhcpcd-base
+        } ]
         # the Wi-Fi chip's firmware, as Raspberry Pi ships it
         fw : pi_firmware[]
         if [ fw.count == 0 ] return ''
@@ -2190,12 +2228,15 @@ element Bootstrap
         # reached over Wi-Fi by this computer's keys alone: the user's
         # and root's authorized keys; the Pi's host key made here, a
         # copy kept on this computer, so its name is checked
-        sd : quoted[ ssh_dir[] ]
+        key : pi_public_key[]
+        if [ !key.count ]
+            say[ 'No SSH public key found for this computer.' ]
+            return ''
         for [ hm: string ] in vec string [] [ 'home/{who}', 'root' ]
             ak : '{st}/{hm}/.ssh'
             # sshd takes no key under a group-writable home
             mk : 'mkdir -p {ak} && chmod 755 {st}/{hm} && chmod 700 {ak}'
-            pub : 'cat {sd}/*.pub > {ak}/authorized_keys'
+            pub : 'cat {quoted[ key ]} > {ak}/authorized_keys'
             cm : 'chmod 600 {ak}/authorized_keys'
             steps.push[ '{mk} && {pub} && {cm}' ]
         hk : '{st}/etc/ssh/ssh_host_ed25519_key'
@@ -2229,7 +2270,7 @@ element Bootstrap
         steps.push[ 'echo "{line}" > {bt}/cmdline.txt' ]
         # the root and a fifth more, a quarter GB to grow in
         sz : 's=$(du -sm {st} | cut -f1); r=$((s * 6 / 5 + 256))'
-        tr : 'truncate -s $((1 + 256 + r))M {img}'
+        tr : 'umask 077 && truncate -s $((1 + 256 + r))M {img}'
         pt : 'printf "start=2048,size=256M,type=c,bootable\\n'
         pt = '{pt}start=526336,type=83\\n" | sfdisk -q {img}'
         ef : 'mke2fs -q -t ext4 -F -U {uuid} -L orbiter-pi'
@@ -2244,6 +2285,23 @@ element Bootstrap
         if [ !run_steps[ steps ] ] return ''
         say[ 'card.img: {file_bytes[ img ]} bytes' ]
         return img
+
+    # Do not give unrelated keys access to the device.
+    func pi_public_key [] -> string
+        dir : ssh_dir[]
+        for [ kind: string ] in vec string [] [
+            'ed25519', 'ecdsa', 'rsa', 'ed25519_sk', 'ecdsa_sk' ]
+            key : path '{dir}/id_{kind}.pub'
+            if [ key.exists[] ] return '{key}'
+        folder : path [ dir ]
+        files : folder.ls[ null, false ]
+        single : string ''
+        if [ files ]
+            for [ f: path ] in files
+                if [ !f.filename[].ends_with[ '.pub' ] ] continue
+                if [ single.count ] return ''
+                single = '{f}'
+        return single
 
     # Raspberry Pi's firmware repository (its Wi-Fi chip's files)
     func pi_firmware [] -> string
@@ -2366,8 +2424,8 @@ element Bootstrap
         wipe[ cf ]
         wipe[ img ]
         if [ ok ]
-            say[ 'The card is written. Unplug the Pi and plug it ' +
-                 'in again: its shell is the PC\'s /dev/ttyACM1.' ]
+            say[ 'Card verified. Connect Ethernet and restart ' +
+                 'the Pi with its power supply.' ]
         if [ cancelled && progress > image_share && progress < 1.0 ]
             say[ 'The card is only partly written.' ]
         return ok
@@ -2401,7 +2459,8 @@ element Bootstrap
             area: Region [ 'l0 t0 r0 h{lh}' ] ]
         y : f32 [ lh + 0.5 ]
         now : i64 [ epoch_millis[] ]
-        if [ now - phone_at > 1000 ]
+        if [ !pi_choices || now - phone_at > 1000 ]
+            if [ !building || !pi_choices ] pi_choices = pi_offered[]
             pi_look[]
             phone_at = now
         pristine = false
@@ -2485,7 +2544,7 @@ element Bootstrap
         t[ 'pi_svc' ] = BootText [ label: 'Services',
             area: Region [ 'l0 t{y} w4 h0.825' ] ]
         x : f32 [ 4.9 ]
-        for [ m: string ] in pi_offered[]
+        for [ m: string ] in pi_choices
             on : bool [ pi_services && pi_services.index_of[ m ] >= 0 ]
             t[ 'pi_on_{m}' ] = PiService [ label: m, selected: on,
                 module: module_file_at[ m ].parent_dir[],
@@ -2563,11 +2622,12 @@ element Bootstrap
         if [ ln.index_of[ 'Unplug the Pi' ] >= 0 ] pi_step = 'plug'
         el [ ln.starts_with[ 'Pi detected on USB port ' ] ]
             pi_step = 'release'
+        el [ ln.starts_with[ 'Checking the SD card' ] ]
+            pi_step = 'verify'
         el [ ln.index_of[ 'card is /dev/' ] >= 0 ]
             pi_step = 'write'
 
-    # once a second: the Pi on USB (its shell's port once booted),
-    # else on the network by its name (its own power, no cable)
+    # Prefer the USB console when both links are up.
     func pi_look []
         if [ pi_step == 'boot' || pi_step == 'shell' || pi_step == '' ]
             pi_port = phone_shell_port[]
@@ -2590,9 +2650,10 @@ element Bootstrap
             done : f32 [ (progress - image_share) / left ]
             pct : i32 [ max[ 0.0, min[ done, 1.0 ] ] * 100.0 ]
             return 'Writing the card: {pct}%'
-        if [ pi_step == 'boot' ] return 'Plug it in again'
+        if [ pi_step == 'verify' ] return 'Verifying the SD card'
+        if [ pi_step == 'boot' ] return 'Restart the Pi'
         if [ pi_step == 'shell' && pi_port.count == 0 ]
-            return 'Open the Pi\'s shell (Wi-Fi)'
+            return 'Open the Pi\'s shell (network)'
         if [ pi_step == 'shell' ] return 'Open the Pi\'s shell'
         return 'Connect the Pi using USB'
 
@@ -2631,6 +2692,8 @@ element Bootstrap
                 4. Release the button immediately.
             }
             return plug
+        if [ pi_step == 'verify' ]
+            return 'Leave USB connected until verification finishes.'
         if [ pi_step == 'write' ]
             write : string {
                 The Pi shows its card to this computer,
@@ -2639,9 +2702,9 @@ element Bootstrap
             return write
         if [ pi_step == 'boot' ]
             boot : string {
-                Pull the cable out and plug it in again,
-                no button: the Pi starts orbiter-os from
-                its card. Its shell opens here once up.
+                Disconnect USB and connect Ethernet.
+                Connect the Pi power supply without
+                pressing the button. USB also works.
             }
             return boot
         idle : string {
@@ -2685,28 +2748,26 @@ element Bootstrap
             t[ 'pd_arrow' ] = BootLog [ label: 'plug in  →',
                 area: Region [ 'l{x - 3.6} t{py - 0.6} w3 h0.5' ] ]
 
-    # the Pi's name answers on the network (a known card's name)
+    func pi_ssh [] -> string
+        tool : path '{os_src[]}/pi-ssh.sh'
+        name : pi_host[]
+        kf : path '{install}/var/ssh/{name}.known'
+        return 'sh {tool.shell_escape[]} {name} {kf.shell_escape[]}'
+
     func pi_reachable [] -> bool
-        kf : path '{install}/var/ssh/{pi_host[]}.known'
-        if [ !kf.exists[] ] return false
-        return sh_quiet_ok[ 'getent hosts {pi_host[]} >/dev/null' ]
+        return sh_quiet_ok[ '{pi_ssh[]} >/dev/null' ]
 
     # a command's success, nothing said
     func sh_quiet_ok [ c: string ] -> bool
         run : command [ c ]
         return run.exec[ false ] == 0
 
-    # the Pi's shell, here: orbiter-serial on its USB port, else ssh
-    # over the network by its name, its host key checked
+    # SSH checks the host key saved with the card.
     func pi_shell_view [ t: Elements, y: f32 ]
         if [ pi_port.count == 0 && pi_net ]
             if [ !pi_sessions ]
                 pi_sessions = map ConsoleSession [ string ] []
-            kf : '{install}/var/ssh/{pi_host[]}.known'
-            hc : cstr [ getenv[ "USER" ] ]
-            who : string [ (hc != null) ? string [ hc ] : 'orbiter' ]
-            ss : 'ssh -o UserKnownHostsFile={kf}'
-            ss = '{ss} -o StrictHostKeyChecking=yes {who}@{pi_host[]}'
+            ss : '{pi_ssh[]} shell'
             t[ 'pi_shell' ] = Console [ session_id: 'net', launch: ss,
                 sessions: pi_sessions, focusable: true,
                 area: Region [ 'l0 t{y} r0 b0' ] ]

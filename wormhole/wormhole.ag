@@ -502,7 +502,8 @@ Backdrop Wormhole
         aspect : f32 [ (ux.height > 0)
                        ? f32[ ux.width ] / f32[ ux.height ] : 1.7778 ]
         th : f32 [ (vantage == OrbitView.low) ? 0.55 :
-                   (vantage == OrbitView.high) ? 0.75 : 1.0 ]
+                   (vantage == OrbitView.high) ? 0.75 :
+                   (vantage == OrbitView.far) ? 1.0 : 1.28 ]
         shader.clock = vec4f [ drift, flown, aspect, th ]
         rings += steady
             * ((speed == BackdropSpeed.fast) ? 0.1665 : 0.1165)
@@ -584,5 +585,4 @@ expect func t_wormhole_frames [] -> bool
 # the picture for orbiter's scene picker; last
 export func wormhole_thumbs []
     names : vec string [] [ 'Wormhole' ]
-    dir   : path '../{share_name}/thumbs'
-    scene_thumbs_for[ names, dir ]
+    scene_thumbs_for[ names, share_name ]

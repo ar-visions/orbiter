@@ -7,7 +7,7 @@
 // program) or serves: ['<args>'] (its app, with no window).
 //   service <name> enable | disable  (the switch alone)
 //   service <name> run | end         (now alone, the switch kept)
-// Only desktop providers wait for a client.
+// Providers wait for an app on every machine.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,22 +25,6 @@
 static char install[PATH_MAX];
 // the last record line_of read gives to apps that sense it
 static int line_sensed;
-static int embedded;
-
-static int no_shell(void) {
-    FILE* f = fopen("/proc/cmdline", "r");
-    if (!f) return 0;
-    char word[4096];
-    int found = 0;
-    while (fscanf(f, "%4095s", word) == 1) {
-        if (!strcmp(word, "orbiter.shell=none")) {
-            found = 1;
-            break;
-        }
-    }
-    fclose(f);
-    return found;
-}
 
 // silver's install: beside this program, else SILVER_INSTALL, else
 // where orbiter-os keeps it
@@ -168,7 +152,7 @@ static int line_of(const char* name, char* out, size_t n) {
         char* t = load(p);
         if (!t) continue;
         char w[1024];
-        line_sensed = !embedded && agi_word(t, "provides:", w, sizeof(w));
+        line_sensed = agi_word(t, "provides:", w, sizeof(w));
         if (agi_word(t, "daemon:", w, sizeof(w))) {
             snprintf(out, n, "%s", w);
             found = 1;
@@ -356,7 +340,6 @@ int main(int argc, char** argv) {
         fprintf(stderr, "service: no silver install found\n");
         return 1;
     }
-    embedded = no_shell();
     static char all[256][128];
     if (argc == 2 && !strcmp(argv[1], "--status-all")) {
         int k = names(all, 256);
@@ -400,6 +383,7 @@ int main(int argc, char** argv) {
     if (!strcmp(vb, "run")) return start(nm);
     if (!strcmp(vb, "end")) return stop(nm);
     if (!strcmp(vb, "restart")) {
+        if (line_sensed && !running(nm)) return 0;
         stop(nm);
         return start(nm);
     }

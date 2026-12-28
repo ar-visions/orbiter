@@ -48,9 +48,6 @@ func orbiter.init []
     # dirty
     breakpoints    = map string[string] []
 
-    target_names   = vec string []
-    target_roots   = vec path []
-    target_srcs    = vec path []
     # what it starts opens addresses in aura: its xdg-open finds
     # orbiter's socket here (trinity names it so)
     rt : cstr getenv[ 'XDG_RUNTIME_DIR' ]
@@ -61,16 +58,9 @@ func orbiter.init []
     # a source change is staged, never swapped on its own: the swap
     # goes when the agent reports done with the exchange up
     au_live_set_defer[ 1 ]
-    # the exchange avatar exists from load
-    # live reload test: this comment came through the exchange
-    # parallel swap test: the next instance loads beside this one
-    # carry test: the exchange and avatar cross the swap as they
-    # were carry test 2: the avatar keeps its settled place, the
-    # fade is 3 s
     agent_av = AgentAvatar [ topmost: true, animate_always: true ]
     file_cache     = map FileBuf [string] []
     open_files     = vec path []
-    active_idx     = -1
     # one editor pane to start, empty (the 'Open' finder)
     editor_slots   = vec i32 [] [-1]
     pane_console   = vec string [] ['']
@@ -78,7 +68,6 @@ func orbiter.init []
     nav_panes      = vec Navigate []
     for [ i: i32 0, i < 8, i += 1 ]
         nav_panes += Navigate []
-    active_panel   = 'files'
     active_target  = 'silver'
     restore_session[]
     # the phone's keyboard tables, at startup (never on a key)
@@ -121,69 +110,38 @@ func orbiter.init []
     if [ resource && resource.count > 0 ]
         rp : path '{startup_path}/{resource}'
         if [ resource.chars[0] == 47 ] rp = path '{resource}'
-        if [ rp.exists[] ]
-            if [ rp.is_dir[] ]
-                nav.nav_root = rp
-                # a module dir opens its main source: orbiter asnes
-                # -> asnes/asnes.ag
-                mp8 : path '{rp}/{rp.stem[]}.ag'
-                if [ mp8.exists[] ]
-                    mi : i32 [ file_slot[ mp8 ] ]
-                    if [ editor_slots.count == 0 ]
-                        editor_slots += -1
-                    editor_slots[0] = mi
-                    active_pane = 0
-                    active_idx  = mi
-                    # the tail after the module is that run's args,
-                    # over any saved
-                    if [ module_args && module_args.count > 0 ]
-                        fs7 : file_state fstate[ mp8 ]
-                        if [ fs7 ] fs7.args = module_args
-                    # an app switched to us (its host set this): its
-                    # source opens with a held instance of it,
-                    # stopped until started
-                    if [ getenv[ 'SILVER_START_HELD' ] ]
-                        pending_held = 0
-                        # this window came from that app: pin it in
-                        # the title
-                        home_mod = rp.stem[]
-                    el
-                        pending_run = 0
-            el
-                ri : i32 [ file_slot[ rp ] ]
-                if [ editor_slots.count == 0 ] editor_slots += -1
-                editor_slots[0] = ri
-                active_pane = 0
-                active_idx  = ri 
-                # the arg we were handed at startup is this file's
-                # arg
-                fs8 : file_state fstate[ rp ]
-                if [ fs8 ] fs8.args = '{rp}'
+        entry : path
+        args : string
+        if [ rp.is_dir[] ]
+            nav.nav_root = rp
+            main : path '{rp}/{rp.stem[]}.ag'
+            if [ main.exists[] ]
+                entry = main
+                args = module_args
+                if [ getenv[ 'SILVER_START_HELD' ] ]
+                    pending_held = 0
+                    home_mod = rp.stem[]
+                el pending_run = 0
+        el [ rp.exists[] ]
+            entry = rp
+            if [ rp.ext[] != 'ag' ] args = '{rp}'
         el
-            bp : path '{install_root[]}/build/{resource}'
-            if [ bp.exists[] ]
-                # open the module's SOURCE and host it in the pane.
-                # exec'ing the binary here gave it its own window
-                # instead of a texture
-                sp8 : path '{startup_path}/{resource}/{resource}.ag'
-                op8 : path [ (sp8.exists[]) ? sp8 : bp ]
-                bi : i32 [ file_slot[ op8 ] ]
-                if [ editor_slots.count == 0 ] editor_slots += -1
-                editor_slots[0] = bi
-                active_pane   = 0
-                active_idx    = bi
+            bin : path '{install_root[]}/build/{resource}'
+            if [ bin.exists[] ]
+                src : path '{startup_path}/{resource}/{resource}.ag'
+                dbg_start = !src.exists[]
+                entry = (dbg_start) ? bin : src
                 active_target = resource
-                # the tail after the module is that run's args, over
-                # any saved
-                if [ module_args && module_args.count > 0 ]
-                    fs_ : file_state fstate[ op8 ]
-                    if [ fs_ ] fs_.args = module_args
-                if [ sp8.exists[] ]
-                    pending_run = 0
-                el
-                    dbg_start = true
-            el
-                log 'orbiter: no such resource {resource}'
+                args = module_args
+                if [ !dbg_start ] pending_run = 0
+            el log 'orbiter: no such resource {resource}'
+        if [ entry ]
+            if [ editor_slots.count == 0 ] editor_slots += -1
+            editor_slots[0] = file_slot[ entry ]
+            active_pane = 0
+            if [ args && args.count > 0 ]
+                state : fstate[ entry ]
+                if [ state ] state.args = args
     orbit_sid = agent_sid[]
     orbit_sid.hold[]
     if [ !ed_sessions ]
@@ -209,7 +167,6 @@ func orbiter.init []
         'n64' ]
     # the index on its worker thread, the git snapshot on its own
     nav.start[]
-    compile_log    = list string []
     ensure_user_config[] 
     if [ dbg_start ] start_debug[ resource ]
 
@@ -371,7 +328,6 @@ func orbiter.tick [ w: Window ]
             wv_.wants_ide = false
             wp : i32 [ active_pane ]
             for [ pq: i32 0, pq < editor_slots.count, pq += 1 ]
-                eq : Editor pane_at[ pq ]
                 if [ pane_av[ pq ] == wv_ ] wp = pq
             show_instance[ wv_.iid, wp ]
             if [ ux ] ux.set_shown[ true ]
@@ -430,7 +386,7 @@ func orbiter.tick [ w: Window ]
             # one that ended (quit, failed) gives way to a new one
             if [ red.win_av[] && red.win_av[].ended ]
                 red.win_set[ null ]
-            if [ !red.win_av[] ] ed_run[ red, false ]
+            if [ !red.win_av[] ] ed_start[ red, false ]
             # launched on this app: its held instance takes the pane
             # and runs
             rv : AppView red.win_av[]
@@ -540,9 +496,8 @@ func orbiter.tick [ w: Window ]
     cover_ : bool [ !hide_ui && any_docked[] ]
     for [ pc_: i32 0, pc_ < editor_slots.count, pc_ += 1 ]
         if [ pane_floats[ pc_ ] || pane_out[ pc_ ] ] continue
-        ec : Editor pane_at[ pc_ ]
-        app_ : bool [ pane_live[ pc_ ] && pane_av[ pc_ ]
-                      && !pane_av[ pc_ ].held && !pane_av[ pc_ ].ended ]
+        av : front_app[ pc_ ]
+        app_ : av && !av.held && !av.ended
         if [ pane_browsing[ pc_ ]
              || (!app_ && pane_window[ pc_ ] == 0) ]
             cover_ = false
@@ -612,7 +567,6 @@ func orbiter.tick [ w: Window ]
         gw : ConsoleSession ed_sessions[ 'ed:all' ]
         if [ gw ] gw.nowrap = true
     # the selected instance's own console, made once per slot
-    epa : Editor pane_at[ active_pane ]
     rva : AppView pane_av[ active_pane ]
     isd : string inst_sid[ rva ]
     if [ isd ]
@@ -629,14 +583,11 @@ func orbiter.tick [ w: Window ]
             is_.launch_cmd = 'tail -n +1 -F {lf}'
             is_.restart[]
             is_.cursor_visible = false
-    for [ pi2: i32 0, pi2 < editor_slots.count, pi2 += 1 ]
-        edp : Editor pane_at[ pi2 ]
-        if [ !pane_av[ pi2 ] ] continue
-        if [ !pane_av[ pi2 ].cmd ] continue
-        if [ pane_av[ pi2 ].dispatched ] continue
-        edv : AppView pane_av[ pi2 ]
+    for [ pane: i32 0, pane < editor_slots.count, pane += 1 ]
+        edv : pane_av[ pane ]
+        if [ !edv || !edv.cmd || edv.dispatched ] continue
         edv.dispatched = true
-        esid : string pane_av[ pi2 ].console_id[]
+        esid : edv.console_id[]
         if [ !ed_sessions ]
             ed_sessions = map ConsoleSession [string] [ ]
         es : ConsoleSession ed_sessions[esid]
@@ -645,8 +596,8 @@ func orbiter.tick [ w: Window ]
             es.name = esid
             es.nowrap = true
             ed_sessions[esid] = es
-        cc : string console_cmd[ pane_av[ pi2 ].app_mod ]
-        if [ cc.count == 0 ] cc = pane_av[ pi2 ].cmd
+        cc : console_cmd[ edv.app_mod ]
+        if [ cc.count == 0 ] cc = edv.cmd
         log 'run: dispatch {esid}: {cc}'
         es.launch_cmd = ''
         es.restart[]

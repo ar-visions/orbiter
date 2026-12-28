@@ -60,7 +60,7 @@ BlurGround CodeBlur
         ev : cast EditorView [ parent ]
         if [ !ev ] return
         frosted : ev.is_agent || ev.browse_active[]
-        orb : cast orbiter [ (ev.ux) ? ev.ux.app_object : null ]
+        orb : orb_of[ ev.ux ]
         pi : i32 ev.pane_index
         if [ !frosted && orb && pi >= 0 && orb.pane_live[ pi ] ]
             av : AppView orb.pane_av[ pi ]
@@ -141,14 +141,14 @@ element EditorView
         newfile_text = ''
 
     func newfile_exists [] -> bool
-        orb : cast orbiter [ ux.app_object ]
+        orb : orb_of[ ux ]
         if [ !orb || !orb.nav.nav_root ] return false
         if [ !newfile_text || newfile_text.count == 0 ] return false
         p_ : path '{orb.nav.nav_root}/{newfile_text}'
         return p_.exists[]
 
     func newfile_commit []
-        orb : cast orbiter [ ux.app_object ]
+        orb : orb_of[ ux ]
         if [ !orb || !newfile_text || newfile_text.count == 0 ] return
         # a name in red is taken: the red is the warning, no asking
         p_ : path '{orb.nav.nav_root}/{newfile_text}'
@@ -164,20 +164,9 @@ element EditorView
             orb.nav.nav_root = p_
             orb.run_search[]
             return
-        # a take's file: named here, the recording starts there
-        if [ orb.pick_field == 'rec' ]
-            newfile_exit[]
-            orb.rec_deliver[ p_ ]
-            return
-        # an app's file: named here, the app saves to it
-        if [ orb.pick_field == 'save' ]
+        if [ orb.save_field[] ]
             newfile_exit[]
             orb.save_deliver[ p_ ]
-            return
-        # the code's file saved under this name
-        if [ orb.pick_field == 'psave' ]
-            newfile_exit[]
-            orb.psave_deliver[ p_ ]
             return
         # a program's save: the name goes back to it, nothing made
         if [ orb.pick_field == 'portal' ]
@@ -192,19 +181,16 @@ element EditorView
         orb.open_file[ p_ ]
 
 
-    func orb [] -> orbiter
-        return cast orbiter [ ux.app_object ]
-
     # the console session this pane holds; '' when it holds a file
     func psess [] -> string
-        o : orb[]
+        o : orb_of[ ux ]
         if [ !o ] return ''
         if [ o.agent_open && pane_index == o.editor_slots.count ]
             return o.orbit_sid
         return (pane_index < o.pane_console.count) ? o.pane_console[pane_index] : ''
 
     func file [] -> path
-        o : orb[]
+        o : orb_of[ ux ]
         if [ !o ] return null
         s : i32 [
             (pane_index < o.editor_slots.count)
@@ -212,41 +198,20 @@ element EditorView
         return (s >= 0 && s < o.open_files.count) ? o.open_files[s] : null
 
     func rview [] -> AppView
-        e : Editor text_of[]
-        return orb[].pane_av[ pane_index ]
-
-    func app_running [] -> bool
-        r : rview[]
-        return (r && !r.ended) ? true : false
-
-    func app_pip [] -> bool
-        e : Editor text_of[]
-        return (app_running[] && !orb[].pane_live[ pane_index ]) ? true : false
+        return orb_of[ ux ].pane_av[ pane_index ]
 
     func searchable [] -> bool
-        o : orb[]
+        o : orb_of[ ux ]
         return (o) ? (o.search_pane[] == id) : false
 
     func findbar_on [] -> bool
-        o : orb[]
+        o : orb_of[ ux ]
         return (o) ? (o.findbar_open && o.findbar_pane == id) : false
 
     func menu_open [] -> bool
-        o : orb[]
+        o : orb_of[ ux ]
         if [ !o || !searchable[] ] return false
         return o.find_showing || o.nav_showing
-
-    # .ag files and anything with a registered handler keep the run band
-    func run_ok [] -> bool
-        if [ psess[].count > 0 ] return false
-        if [ app_running[] ] return true
-        p : file[]
-        if [ !p ] return false
-        f : p.filename[]
-        if [ f.count >= 3 && f.mid[ f.count - 3, 3 ].compare[ '.ag' ] == 0 ]
-            return true
-        e : Editor text_of[]
-        return (e && e.handler_module_for[ p ]) ? true : false
 
     # a running app owns the band label; source navigation must not
     # re-bind it
@@ -266,30 +231,25 @@ element EditorView
         r : rview[]
         if [ r && r.doc ] return r.doc
         e : Editor text_of[]
-        return (e) ? orb[].ed_band_src[ e ] : file[]
+        return (e) ? orb_of[ ux ].ed_band_src[ e ] : file[]
 
     func title_text [] -> string
         if [ findbar_on[] ] return ''
         # a program's window: its own title
-        o_ : orb[]
-        wn : u64 [ (o_) ? o_.pane_window[ pane_index ] : u64[ 0 ] ]
+        o : orb_of[ ux ]
+        wn : u64 [ (o) ? o.pane_window[ pane_index ] : u64[ 0 ] ]
         if [ wn != 0 ] return string[ wlc_window_title[ wn ] ]
         s : psess[]
         # an agent's terminal: its conversation's title
-        if [ s.starts_with[ 'home:' ] && o_ ]
-            return o_.home_title[ s.mid[ 5, s.count - 5 ] ]
+        if [ s.starts_with[ 'home:' ] && o ]
+            return o.home_title[ s.mid[ 5, s.count - 5 ] ]
         if [ s.count > 0 ]
             h : i32 [ s.index_of[ '#' ] ]
             return (h > 0) ? s.mid[ 0, h ] : s
-        # a console view is not about the file: the title is its name
-        # alone
-        e : Editor text_of[]
-        o : orb[]
+        e : text_of[]
         if [ e && o && e.view_name && o.console_of[ e.view_name ] ]
             return e.view_name
-        # its app running in view: the app's own title, as its task
-        # button reads
-        rv : AppView (orb[].pane_live[ pane_index ]) ? orb[].pane_av[ pane_index ] : null
+        rv : (o) ? o.front_app[ pane_index ] : null
         if [ o && rv && !rv.ended && !rv.held ]
             return o.task_title[ rv ]
         # the file as it is named (a module's source keeps its .ag:
@@ -297,17 +257,9 @@ element EditorView
         p : file[]
         return (p) ? p.filename[] : 'Open'
 
-    # the pane's app failed, or its file does not compile
-    func title_error [] -> string
-        o : orb[]
-        e : Editor text_of[]
-        if [ !o || !e ] return ''
-        # every error is the editor's band at the foot, line or not
-        return ''
-
     func title_hint [] -> string
         e : Editor text_of[]
-        o : orb[]
+        o : orb_of[ ux ]
         # a program's folder pick: how to answer it
         if [ o && o.pick_field == 'portal' && o.pick_dir ]
             return 'Enter: open this folder'
@@ -316,7 +268,7 @@ element EditorView
         return (e.view_name != 'editor') ? e.view_name : ''
 
     func title_els [] -> Elements
-        o : orb[]
+        o : orb_of[ ux ]
         w : Window ux
         e : Editor text_of[]
         tfoc : bool [
@@ -337,7 +289,7 @@ element EditorView
                                           manual_mode: true ]
         # a running app's views (its orbiter bar's chips) after the
         # name; its instances are in the bottom bar
-        rv : AppView orb[].pane_av[ pane_index ]
+        rv : o.pane_av[ pane_index ]
         run_ : bool [ rv && !rv.ended && rv.app_mod && !tfoc && !newfile ]
         if [ run_ && w && w.screen && rv.app_views
              && rv.app_views.count > 0 ]
@@ -382,12 +334,12 @@ element EditorView
             # h0.9 in the title's cells
             ch : f32 [ 0.9 * ((te && te.fc > 0.0) ? te.fc : 22.0 * fu) ]
             k : i32 [ 0 ]
+            live : o.pane_live[ pane_index ]
             for [ vn: string ] in rv.app_views
                 vx : f32 [ vxs[ k ] - ax_ - shift + pad ]
-                vwd : f32 [ vws[ k ] ]
-                st[ 'view_{k}' ] = ArgButton [ label: vn,
-                    selected: orb[].pane_live[ pane_index ] && rv.app_view_on == k,
-                    inst: rv,
+                vwd : vws[ k ]
+                st[ 'view_{k}' ] = AppViewButton [ label: vn,
+                    selected: live && rv.app_view_on == k,
                     area: Region [ 'l{vx}px t{pad}px w{vwd}px h{ch}px' ] ]
                 k += 1
             sa : string 'l{ax_ - pad}px t-{pad}px'
@@ -420,7 +372,7 @@ element EditorView
         return t
  
     func text_els [] -> Elements
-        o : orb[]
+        o : orb_of[ ux ]
         e : Editor text_of[]
         t : Elements [ ]
         # a window a program opened here fills the pane, unless the
@@ -441,7 +393,7 @@ element EditorView
                 area: Region { l0 t0 r0 b0 } ]
             return t
         # its app in front: the app alone, never an editor
-        av_ : AppView o.pane_av[ pane_index ]
+        av_ : o.pane_av[ pane_index ]
         if [ av_ && o.pane_live[ pane_index ] && !av_.held
              && !o.stopped_at[ av_ ] && !browse_active[] ]
             ael : Elements []
@@ -482,15 +434,10 @@ element EditorView
             if [ e && e.rview ]
                 vel : element e.rview.view_element*[]
                 if [ vel ] edels['view'] = vel
-            # a resumed app fading in over the source
-            fi_ : AppView orb[].pane_av[ pane_index ]
-            # picture in picture: the app in a corner over the source
-            # a press brings the app back; a drag moves it (and the
-            # code chip the app shows in its place)
-            if [ e && fi_ && !orb[].pane_live[ pane_index ] && fi_.pip
-                 && !fi_.ended && !fi_.held && !fi_.viewer ]
-                edels['pip:{pane_index}'] = PanePreview [ inst: fi_,
-                    area: Region [ pip_at[ fi_ ] ] ]
+            if [ e && av_ && !o.pane_live[ pane_index ] && av_.pip
+                 && !av_.ended && !av_.held && !av_.viewer ]
+                edels['pip:{pane_index}'] = PanePreview [ inst: av_,
+                    area: Region [ pip_at[ av_ ] ] ]
             edels['rail'] = ToolRail [ no_scroll: true,
                                        area: Region [
                                            'l0 t1px w1.94 b0' ] ]
@@ -527,45 +474,20 @@ element EditorView
                 inner: cols, deflt: 180.0, min_size: 44.0 ]
             # over the editor, in the window's place (inside it they
             # drew from the window's corner, over the dock)
-            if [ fi_ && fi_.fade_in_ms > 0 ]
-                t['resume_fade'] = ResumeFade [ inst: fi_,
+            if [ av_ && av_.fade_in_ms > 0 ]
+                t['resume_fade'] = ResumeFade [ inst: av_,
                     area: Region { l0 t0 r0 b0 } ]
             # a launch's new window before its app: the one under it
-            cvr_ : AppView orb[].cover_of[ pane_index ]
+            cvr_ : o.cover_of[ pane_index ]
             if [ cvr_ ]
                 t['cover'] = CoverPane [ inst: cvr_,
                     area: Region { l0 t0 r0 b0 } ]
         return t
 
-    # the error chip belongs to the file it names: only show it
-    # while that file is the one in view
-    func err_showing [] -> bool
-        o : orb[]
-        if [ !o.err_file || o.err_line <= 0 ] return false
-        e : Editor text_of[]
-        if [ !e || !e.src ] return false
-        es : string e.src.absolute[]
-        ef : string o.err_file.absolute[]
-        return es.compare[ ef ] == 0
-
-    # ONE middle slot: the error of the app WE ARE RUNNING, or what it
-    # is doing while we wait. an error wins the slot
-    func band_status [] -> string
-        o : orb[]
-        if [ err_showing[] ]
-            return (o.err_msg && o.err_msg.count > 0)
-                ? '{o.err_line}: {o.err_msg}'
-                : '{o.err_file.filename[]}:{o.err_line}'
-        r : rview[]
-        if [ !r ] return ''
-        s : r.status_text[]
-        return (s) ? s : ''
-
     # the console alone: its filter box is the one control. pip, pause,
     # the steps and volume all live in the instance panel
     func band_els [] -> Elements
-        o : orb[]
-        e : Editor text_of[]
+        o : orb_of[ ux ]
         t : Elements []
         cf : Elements []
         cf['console_filter'] = element [
@@ -578,38 +500,23 @@ element EditorView
             cf['con_find'] = ConFind [ edit: fl,
                 area: Region [ 'r0.24 t0.12 w{fw}px h0.97' ] ]
         inner : Elements [ ]
-        # no bar of its own: the debugger's is the column's foot;
-        # it is lldb's by itself while the app is stopped (its top
-        # pixel the band's line)
-        tb : f32 [ 1.0 ]
-        sid : string o.console_sid[ pane_index ]
-        # its input, a line across its foot, edge to edge: the app's
-        # standard input, or the debugger's (lldb's) in its console;
-        # the log ends above it. always there, a line over it: what
-        # is typed with nothing to take it goes nowhere
-        takes : bool [ true ]
+        av : o.pane_av[ pane_index ]
         fu : f32 [ (ux && ux.vk && ux.vk.font_unit > 0)
             ? f32[ ux.vk.font_unit ] : 22.0 ]
-        lh : f32 [ (takes) ? round[ 1.3 * fu ] : 0.0 ]
-        # at the line's right end: what the console shows, its menu
-        # (stdout or lldb, clear)
-        # as wide as the two icons under it on the bar
+        lh : f32 [ round[ 1.3 * fu ] ]
         ow : f32 [ round[ o.unit_px[] * 2.4 ] ]
-        if [ takes ]
-            # the line (and its rule) the whole width, the button
-            # over its right end, under the rule
-            t['con_line'] = ConsoleLine [
-                area: Region [ 'l0 b{lh}px r0 h{lh}px' ] ]
-            t['pfoot_out:{pane_index}'] = BarButton [
-                label: (o.con_dbg) ? 'lldb  ▾' : 'stdout  ▾',
-                tip: 'what the console shows, or clear it',
-                use_spacing: false, topmost: true,
-                area: Region [ 'r0 b{lh - 1.0}px w{ow}px h{lh - 1.0}px' ] ]
-        inner['console'] = RunConsole [ session_id: sid,
-            scroll_fade: 72.0,
+        t['con_line'] = ConsoleLine [
+            area: Region [ 'l0 b{lh}px r0 h{lh}px' ] ]
+        t['pfoot_out:{pane_index}'] = BarButton [
+            label: (o.con_dbg) ? 'lldb  ▾' : 'stdout  ▾',
+            tip: 'what the console shows, or clear it',
+            use_spacing: false, topmost: true,
+            area: Region [ 'r0 b{lh - 1.0}px w{ow}px h{lh - 1.0}px' ] ]
+        inner['console'] = RunConsole [
+            session_id: o.console_sid[ pane_index ], scroll_fade: 72.0,
             sessions: o.ed_sessions,
             feed: (o.con_dbg) ? o.dbg_feed[] : null,
-            run_line: (orb[].pane_av[ pane_index ]) ? orb[].pane_av[ pane_index ].cmd : null,
+            run_line: (av) ? av.cmd : null,
             elements: cf ]
         # its call stack beside the log: the frames the debugger
         # stops in (a click goes to one, a right press its views)
@@ -617,54 +524,39 @@ element EditorView
         if [ fr && fr.count > 0 ]
             inner['con_stackcol'] = ConStack [ frames: fr ]
         sk : f32 [ round[ 16.0 * o.unit_px[] ] ]
-        t['ground'] = ConsoleGround [
-            area: Region [ 'l0 t{tb}px r0 b{lh}px' ] ]
-        t['split'] = Splitter [
-            area: Region [ 'l0 t{tb}px r0 b{lh}px' ],
+        band : 'l0 t1px r0 b{lh}px'
+        t['ground'] = ConsoleGround [ area: Region [ band ] ]
+        t['split'] = Splitter [ area: Region [ band ],
             inner: inner, deflt: 0.0, share: 0.375,
             line_color: rgba [ '#fff1' ], min_size: 120.0,
             sizes: vec f32 [] [ 0.0, sk ] ]
         return t
 
-    func pane_els [] -> Elements
-        o : orb[]
-        t : Elements [ ]
-        # the editor and the instruments column are the two sides of ONE
-        # split. it is mounted ALWAYS, even with the column hidden — a
-        # wrapper that comes and goes re-parents the editor, and a new
-        # editor loses run_view and unmounts the whole band
-        # 100px floor, and 0 snaps it off the way any other pane does
-        # the split's top: always this one holder (the editor never
-        # moves parent); the bar sits at its foot while the console
-        # is up under it
+    # Keep the editor mounted when the IDE toggles.
+    func pane_top_el [] -> PaneTop
+        o : orb_of[ ux ]
         tt : Elements []
         hh : f32 [ (title_in) ? title_hh : 0.0 ]
         tt['text'] = Splitter [ area: Region [ 'l0 t0 r0 b{hh}px' ],
             inner: text_els[], deflt: 280.0, min_size: 100.0,
             snap_close: true ]
         if [ title_in ] tt['title'] = title_in
-        # the app in front with its IDE up: its code a chip in the
-        # pip's place
-        cv_ : AppView o.pane_av[ pane_index ]
-        if [ cv_ && !cv_.ended && !cv_.held && o.pane_live[ pane_index ]
+        cv_ : o.front_app[ pane_index ]
+        if [ cv_ && !cv_.ended && !cv_.held
              && o.ide_on[ pane_index ] && o.av_code[ cv_ ] ]
             # placed from the first frame (else it shows mid-pane)
             cr : f32 [ round[ cv_.pip_r ] ]
             cb : f32 [ round[ cv_.pip_b ] + 26.0 ]
             tt['code_chip'] = CodeChip [ inst: cv_, label: 'code',
                 area: Region [ 'r{cr}px b{cb}px w64px h26px' ] ]
-        t['text'] = PaneTop [ elements: tt ]
-        # its console under it: the bar's console button, in IDE mode
-        if [ o.con_band && o.ide_on[ pane_index ] && !use_mobile ]
-            t['band'] = RunBand [ elements: band_els[] ]
-        return t
+        return PaneTop [ elements: tt ]
 
     # reconciliation runs on the frame hook, never in render
     public func tick [ w: Window ]
         settle[]
 
     func settle []
-        o : orb[]
+        o : orb_of[ ux ]
         # a debugger made since the switch takes it too
         o.asm_sync[]
         is_con : bool [ psess[].count > 0 ]
@@ -749,104 +641,71 @@ element EditorView
 
     # the nav/commit surface replaces the editor for browse AND find
     func browse_active [] -> bool
-        o : orb[]
+        o : orb_of[ ux ]
         if [ !o || !searchable[] ] return false
         return o.nav_showing || o.find_showing
 
     public func render [] -> Elements
-        if [ !orb[] ] return null
-        t : Elements [ ]
-        # every file has its icon at the left: the name moves past it
-        to_ : Editor text_of[]
-        # a module's run button is at the right: its name stays left
-        sw_ : bool [ to_ && to_.src
-            && (orb[].system_on[] || !orb[].module_src_of[ to_ ]) ]
+        o : orb_of[ ux ]
+        if [ !o ] return null
+        t : Elements []
+        to_ : text_of[]
+        bot_ : o.system_on[]
+        sw_ : to_ && to_.src && (bot_ || !o.module_src_of[ to_ ])
         # a window shown: its close sits at the left, its title is ours
-        wn_ : bool [ orb[].pane_window[ pane_index ] != 0 ]
-        # an app or a window in view: no title bar, the system bar is
-        # its title; the editor and the navigator keep theirs (one
-        # asked for, as the bar's title press does, comes back)
-        rv_ : AppView (orb[].pane_live[ pane_index ]) ? orb[].pane_av[ pane_index ] : null
-        # the empty pane ('Open') too: it is the apps view alone
-        rn_ : bool [ orb[].pane_av[ pane_index ] && !orb[].pane_av[ pane_index ].ended ]
-        # the empty pane: no file, app, window or terminal in it
-        open_ : bool [ !file[] && !rn_ && !wn_ && psess[].count == 0 ]
-        # its editor not up yet (a tab shown, a new element), or its
-        # app handed back next frame: no bar of its own this frame
-        rw_ : bool [ !to_ ]
-        inapp : bool [ orb[].system_on[]
-            && ((rv_ && !rv_.ended && !rv_.held) || wn_ || open_
-                || psess[].count > 0 || rw_)
-            && !browse_active[] && orb[].pending_finder != pane_index ]
-        # the editor's bar is for finding: up only while ctrl+f finds
-        # (or a new file is named)
-        fnd_ : bool [ orb[].title_find_on
-            && pane_index == orb[].active_pane ]
-        # the source shows: never live in view (a failed build too)
-        src_ : bool [ to_ && to_.src && !rw_ && (!orb[].pane_live[ pane_index ] || !rv_
-            || rv_.ended || rv_.held || orb[].stopped_at[ rv_ ]) ]
-        if [ orb[].system_on[] && src_
-             && !fnd_ && !newfile && !browse_active[]
-             && orb[].pending_finder != pane_index ]
-            inapp = true
-        # nothing for it to do (no file, no find, no name asked): no
-        # bar at all, the window's own foot holds the controls
-        if [ orb[].system_on[] && !src_ && !fnd_ && !newfile
-             && !browse_active[] && orb[].pending_finder != pane_index ]
-            inapp = true
-        # a running app's URL being typed: the bar comes up for it
-        url_ : bool [ orb[].url_entry_on
-            && pane_index == orb[].active_pane ]
-        if [ url_ ] inapp = false
-        # a navigator app: its search field at the foot, always up
-        if [ orb[].nav_in_pane[ pane_index ] ] inapp = false
-        # the console up: the bar would sit over it; only while it
-        # is in use (a find, a name, an address, a dialog)
-        if [ orb[].con_band && !fnd_ && !newfile && !url_
-             && !browse_active[] && orb[].pending_finder != pane_index ]
-            inapp = true
+        wn_ : bool [ o.pane_window[ pane_index ] != 0 ]
+        app : o.pane_av[ pane_index ]
+        live : (o.pane_live[ pane_index ]) ? app : null
+        running : app && !app.ended
+        sid : psess[]
+        open_ : !file[] && !running && !wn_ && sid.count == 0
+        fnd_ : o.title_find_on && pane_index == o.active_pane
+        src_ : to_ && to_.src && (!live || live.ended || live.held
+            || o.stopped_at[ live ])
+        idle : !fnd_ && !newfile
+        browsing : browse_active[]
+        available : !browsing && o.pending_finder != pane_index
+        inapp : bot_ && available
+            && (idle || (live && !live.ended && !live.held)
+                || wn_ || open_ || sid.count > 0 || !to_)
+        if [ o.nav_in_pane[ pane_index ] ] inapp = false
+        if [ o.con_band && idle && available ] inapp = true
         # every offset under the title is its height: none when hidden
         th_ : f32 [ (inapp) ? 0.0 : title_px[] ]
         # a free window's strip across its top, and a docked one's
         # under another; along the bar, its title is the bar's. the
         # desktop (the empty pane) has none
-        dk_ : bool [ !orb[].pane_floats[ pane_index ] ]
+        dk_ : bool [ !o.pane_floats[ pane_index ] ]
         fr_ : bool [ !open_
-            && (!dk_ || orb[].pane_below[ pane_index ]) ]
+            && (!dk_ || o.pane_below[ pane_index ]) ]
         sp_ : f32 [ (fr_) ? round[ title_px[] * 0.7 ] : 0.0 ]
         if [ fr_ ]
             strip_w : f32 [ (bounds) ? bounds.w : 0.0 ]
             t['strip'] = WinStrip [ pane: pane_index, docked: dk_,
-                current: pane_index == orb[].active_pane,
-                elements: orb[].strip_els[ pane_index, strip_w ],
+                current: pane_index == o.active_pane,
+                elements: o.strip_els[ pane_index, strip_w ],
                 area: Region [ 'l0 t0 r0 h{sp_}px' ] ]
-        # with the system bar the pane's bar is at its foot: find, the
-        # navigator, a URL
-        bot_ : bool orb[].system_on[]
-        # a dialog up in it: its own toolbar under the window's title
-        # (its title, path, back and forward, close); the title bar
-        # stays the window's
-        dh_ : f32 [ (orb[].pane_dialog[ pane_index ])
+        dh_ : f32 [ (o.pane_dialog[ pane_index ])
             ? round[ title_px[] * 0.7 ] : 0.0 ]
         if [ dh_ > 0.0 ]
             dw_ : f32 [ (bounds) ? bounds.w : 0.0 ]
             t['dlg_head'] = DialogHead [
-                elements: orb[].dialog_head_els[ pane_index, dw_ ],
+                elements: o.dialog_head_els[ pane_index, dw_ ],
                 area: Region [ 'l0 t{sp_}px r0 h{dh_}px' ] ]
         # the documents' shade pinned: one row of its tabs across the
         # window under its strip, scrolled sideways; the rest under it
         # its height is the user's split, never over half the window
         # (a free one is short): whole rows there too
-        up_ : f32 orb[].unit_px[]
-        ds_ : f32 [ (orb[].doc_pinned[ pane_index ])
-            ? round[ orb[].doc_shown[ pane_index ] * up_ ] : 0.0 ]
+        up_ : o.unit_px[]
+        ds_ : f32 [ (o.doc_pinned[ pane_index ])
+            ? round[ o.doc_shown[ pane_index ] * up_ ] : 0.0 ]
         if [ ds_ > 0.0 && bounds ]
-            cap_ : f32 [ round[ orb[].doc_fit[ bounds.h * 0.5 / up_ ]
+            cap_ : f32 [ round[ o.doc_fit[ bounds.h * 0.5 / up_ ]
                 * up_ ] ]
             ds_ = min[ ds_, cap_ ]
         if [ ds_ > 0.0 ]
             t['docs'] = DocStrip [ pane: pane_index,
-                items: orb[].doc_items[ pane_index ],
+                items: o.doc_items[ pane_index ],
                 area: Region [ 'l0 t{sp_ + dh_}px r0 h{ds_}px' ] ]
             t['docs_seam'] = DocSeam [ pane: pane_index, topmost: true,
                 top: sp_ + dh_,
@@ -854,35 +713,23 @@ element EditorView
         top_ : f32 [ sp_ + dh_ + ds_ ]
         cont_ : string [ (bot_) ? 'l0 t{top_}px r0 b{th_}px'
             : 'l0 t{th_ + top_}px r0 b0' ]
-        # the console up: the foot bar (search) moves above it, and
-        # the window's foot holds the code switch and the debugger
-        con_ : bool [ orb[].ide_on[ pane_index ] && !use_mobile ]
-        # the console up: the foot bar (search) moves above it
-        bin_ : bool [ bot_ && con_ && th_ > 0.0 && !inapp ]
+        con_ : o.ide_on[ pane_index ] && !use_mobile
+        bin_ : bot_ && con_ && th_ > 0.0 && !inapp
         if [ bin_ ] cont_ = 'l0 t{top_}px r0 b0'
-        # the code's own bar at its foot (the console, the debugger):
-        # only while the code is edited, never over its app
-        # a file opened in its app (a rom from the shelf) is used,
-        # not edited: no debug bar; the app's own source has one
-        pv_ : AppView orb[].pane_av[ pane_index ]
-        own_ : path (pv_) ? orb[].av_code[ pv_ ] : null
+        own_ : (app) ? o.av_code[ app ] : null
         mine_ : bool [ own_ && to_ && to_.src
             && '{own_.absolute[]}' == '{to_.src.absolute[]}' ]
-        vw_ : bool [ pv_ && pv_.viewer && !mine_ ]
-        # the bar is a silver source's (or a program module's file):
-        # a picture or any other file has nothing to run
+        vw_ : app && app.viewer && !mine_
         code_ : bool [ to_ && to_.src && (to_.src.ext[] == 'ag'
-            || orb[].run_of[ to_.src ].count > 0) ]
-        # the window's bar across its whole foot: the debugger, the
-        # console's and the agent's picks, the code switch
-        fh_ : f32 [ round[ orb[].unit_px[] ] ]
-        fbar_ : bool [ !use_mobile && !browse_active[]
-            && (con_ || (src_ && code_ && !vw_ && th_ == 0.0)) ]
+            || o.run_of[ to_.src ].count > 0) ]
+        fh_ : f32 [ round[ up_ ] ]
+        fbar_ : !use_mobile && !browsing
+            && (con_ || (src_ && code_ && !vw_ && th_ == 0.0))
         if [ fbar_ ]
             cont_ = (bot_) ? 'l0 t{top_}px r0 b{fh_}px'
                 : 'l0 t{th_ + top_}px r0 b{fh_}px'
             t['foot'] = PaneFoot [ free: fr_,
-                elements: orb[].debug_bar_els[ pane_index, fh_ ],
+                elements: o.debug_bar_els[ pane_index, fh_ ],
                 area: Region [ 'l0 b{fh_}px r0 h{fh_}px' ] ]
         bar_ : string [ (bot_) ? 'l0 b{th_}px r0 h{th_}px'
             : 'l0 t{sp_}px r0 h{th_}px' ]
@@ -897,20 +744,17 @@ element EditorView
                 switched: sw_ || wn_ || bot_
                 wide: bot_ && fnd_
                 selected: !file[]
-                current: pane_index == orb[].active_pane
+                current: pane_index == o.active_pane
                 focusable: true
                 spacing_x: 0.2
                 spacing_y: 0.2
                 edit: (newfile) ? newfile_text
-                    : ((url_) ? orb[].bar_text
-                    : ((orb[].title_finding[]
-                        && pane_index == orb[].active_pane)
-                    ? orb[].findbar_text : orb[].nav.find_text))
+                    : ((o.title_finding[]
+                        && pane_index == o.active_pane)
+                    ? o.findbar_text : o.nav.find_text)
                 label: (newfile)
                 ? ((newfile_dir) ? 'name new folder' : 'name new file')
-                # with the system bar the bar is for finding: blank
-                : ((url_ || bot_) ? ''
-                    : title_text[])
+                : ((bot_) ? '' : title_text[])
                 conflict: newfile && newfile_exists[]
                 naming: newfile
                 no_scroll: true
@@ -920,47 +764,30 @@ element EditorView
                 title_in = ttl_
                 title_hh = th_
             el t['title'] = ttl_
-        # only an error, centred in the title, as wide as its words
-        # the band floor grows by the open launch panel: it is a
-        # toolbar, never clipped
-        # the empty pane: the apps, glass over the clear space
-        # nothing in it: no file, and no app running in it
-        ap_ : Editor text_of[]
-        runs_ : bool [ orb[].pane_av[ pane_index ] && !orb[].pane_av[ pane_index ].ended ]
-        # nor a terminal (an agent's, a console); a group's tab is
-        # never a desktop (a new one waits for its app: a second
-        # desktop would size the widgets the desktop shows)
-        home_ : bool [ !file[] && !runs_ && !browse_active[] && !wn_
-             && psess[].count == 0 && orb[].grp_of[ pane_index ] < 0
-             && !orb[].pane_waits[ pane_index ] ]
-        # under the home the empty editor draws nothing (its gutter)
-        # the left: the app or its code over its console, the console
-        # never less than its bar, its line and three rows of its log
-        # on top the app or its code, the agent beside it while its
-        # IDE is up; under both the console, the window's width
-        pe_ : Elements pane_els[]
+        # A grouped tab cannot become a second desktop.
+        home_ : open_ && !browsing && o.grp_of[ pane_index ] < 0
+            && !o.pane_waits[ pane_index ]
         lft_ : Elements []
-        lft_['text'] = pe_['text']
-        if [ con_ && !orb[].side_off ]
+        lft_['text'] = pane_top_el[]
+        if [ con_ && !o.side_off ]
             lft_['inst_panel'] = InstancePanel [ ]
         pw_ : f32 [ (bounds) ? round[ bounds.w * 0.38 ] : 400.0 ]
         vt_ : Elements []
         vt_['text'] = Splitter [ inner: lft_, deflt: pw_,
             min_size: 100.0, snap_close: true ]
-        bd_ : element pe_['band']
-        if [ bd_ ] vt_['band'] = bd_
+        if [ con_ && o.con_band ]
+            vt_['band'] = RunBand [ elements: band_els[] ]
         t['split'] = Splitter [ vertical: true,
             area: Region [ cont_ ], hide: home_,
             inner: vt_, deflt: 180.0,
-            min_size: round[ (1.06 * 2.0 + 3.0) * orb[].unit_px[] ],
+            min_size: round[ (1.06 * 2.0 + 3.0) * up_ ],
             snap_close: true ]
         if [ home_ ]
             # typing filters them: the box mounts at the foot, the
             # cards scroll above it
-            af_ : string [ (pane_index == orb[].active_pane)
-                ? orb[].apps_filter : '' ]
-            up_ : f32 orb[].unit_px[]
-            ga_ : string [ cont_ ]
+            af_ : string [ (pane_index == o.active_pane)
+                ? o.apps_filter : '' ]
+            ga_ : cont_
             if [ af_.count > 0 ]
                 ga_ = 'l0 t{sp_}px r0 b{th_ + 2.2 * up_}px'
                 sd_ : f32 [ 0.7 * up_ ]
@@ -971,60 +798,35 @@ element EditorView
                         'l{sd_}px b{bt_}px r{sd_}px h{bh_}px' ] ]
             t['home'] = HomeView [ pane: pane_index,
                 area: Region [ ga_ ] ]
-        if [ browse_active[] ]
+        if [ browsing ]
             fu : f32 [ (fc > 0.0) ? fc : 22.0 ]
             bar : Elements (bot_) ? Elements [] : view_bar[ th_ ]
-            # the bar is the finder close's width: 1.66 font units
+            # Fit the list to the editor after a split drag.
             bw : f32 [ (bar.count > 0) ? 1.66 * fu : 0.0 ]
-            # the surface is a peer of the editor pane: it takes the
-            # split's live text region, never the whole view
-            spl : element (elements) ? elements['split'] : null
-            tx8  : element (spl && spl.elements) ? spl.elements['text'] : null
-            # tx8 is the editor|panel split: the surface takes the
-            # EDITOR's slot inside it, never the instance panel beside
-            # it
-            ed  : element (tx8 && tx8.elements) ? tx8.elements['text'] : null
-            if [
-                ed && ed.bounds && tx8 && tx8.bounds && spl.bounds
-                && ed.bounds.h > 0.0 ]
-                # bounds are parent-relative: compose split + inner
-                # split + editor
-                cx8 : f32 [ spl.bounds.x + tx8.bounds.x + ed.bounds.x ]
-                cy8 : f32 [ spl.bounds.y + tx8.bounds.y + ed.bounds.y ]
-                ch8 : f32 [ ed.bounds.h ]
-                # never under the bottom bar
-                if [ bot_ && bounds && cy8 + ch8 > bounds.h - th_ ]
-                    ch8 = bounds.h - th_ - cy8
-                # from the pane's right edge: a split drag moves the
-                # pane this frame, and a width from last frame's bounds
-                # left a gap at the right until the next one
-                rin : f32 [ spl.bounds.w - tx8.bounds.x - ed.bounds.x
-                            - ed.bounds.w ]
-                if [ rin < 0.0 ] rin = 0.0
-                t['commit'] = CommitView [ nav: orb[].nav,
-                    focusable: true, scroll_fade: 24.0,
-                    area: Region [
-                        'l{cx8}px t{cy8}px r{rin + bw}px h{ch8}px' ] ]
-                if [ bar.count > 0 ]
-                    # 1px onto the lines above and below it
-                    by : f32 [ cy8 - 1.0 ]
-                    bh : f32 [ ch8 + 2.0 ]
-                    t['viewbar'] = ViewBar [ no_scroll: true,
-                        on_edge: orb[].inst_hidden,
-                        elements: bar, area: Region [
-                        'r{rin}px t{by}px w{bw}px h{bh}px' ] ]
-            el
-                t['commit'] = CommitView [ nav: orb[].nav,
-                    focusable: true, scroll_fade: 24.0,
-                    area: Region [ (bot_) ? 'l0 t0 r{bw}px b{th_}px'
-                        : 'l0 t{th_}px r{bw}px b0' ] ]
-                if [ bar.count > 0 ]
-                    t['viewbar'] = ViewBar [ no_scroll: true,
-                        on_edge: orb[].inst_hidden,
-                        elements: bar,
-                        area: Region [
-                            (bot_) ? 'r0 t-1px w{bw}px b{th_ - 1.0}px'
-                            : 'r0 t{th_ - 1.0}px w{bw}px b-1px' ] ]
+            list_area : (bot_) ? 'l0 t0 r{bw}px b{th_}px'
+                : 'l0 t{th_}px r{bw}px b0'
+            bar_area : (bot_) ? 'r0 t-1px w{bw}px b{th_ - 1.0}px'
+                : 'r0 t{th_ - 1.0}px w{bw}px b-1px'
+            spl : (elements) ? elements['split'] : null
+            row : (spl && spl.elements) ? spl.elements['text'] : null
+            ed : (row && row.elements) ? row.elements['text'] : null
+            if [ ed && ed.bounds && row.bounds && spl.bounds
+                 && ed.bounds.h > 0.0 ]
+                x : spl.bounds.x + row.bounds.x + ed.bounds.x
+                y : spl.bounds.y + row.bounds.y + ed.bounds.y
+                h : ed.bounds.h
+                if [ bot_ && bounds && y + h > bounds.h - th_ ]
+                    h = bounds.h - th_ - y
+                gap : spl.bounds.w - row.bounds.x - ed.bounds.x
+                gap = max[ 0.0, gap - ed.bounds.w ]
+                list_area = 'l{x}px t{y}px r{gap + bw}px h{h}px'
+                bar_area = 'r{gap}px t{y - 1.0}px w{bw}px h{h + 2.0}px'
+            t['commit'] = CommitView [ nav: o.nav, focusable: true,
+                scroll_fade: 24.0, area: Region [ list_area ] ]
+            if [ bar.count > 0 ]
+                t['viewbar'] = ViewBar [ no_scroll: true,
+                    on_edge: o.inst_hidden, elements: bar,
+                    area: Region [ bar_area ] ]
         return t
 
 # the window a launch came over: its last picture, until the new
@@ -1058,7 +860,7 @@ element ResumeFade
 
 PipView PanePreview
     func expand []
-        o : cast orbiter [ ux.app_object ]
+        o : orb_of[ ux ]
         if [ !o || !inst ] return
         for [ q: i32 0, q < o.editor_slots.count, q += 1 ]
             if [ o.pane_av[ q ] == inst ] o.set_display[ q, inst, 1 ]
@@ -1129,7 +931,7 @@ element CodeChip
         dragging = false
         release_capture[]
         if [ moved ] return
-        o : orbiter [ ux.app_object ]
+        o : orb_of[ ux ]
         if [ !o || !inst ] return
         # its code in front (its own source in the window), the app
         # in the pip
@@ -1140,24 +942,6 @@ element CodeChip
                 o.set_display[ q, inst, 0 ]
         ux.restyle = true
 
-# the build card's avatar: in its build look while the card is up
-OrbiterAvatar BuildAvatar
-    func on_state [ m: i32 ]
-        swap_on = true
-        work_on = true
-        super.on_state[ m ]
-
-    # it draws straight onto the screen: the card's fade, by hand
-    func draw [ w: Window ]
-        op : f32 [ (parent) ? parent.opacity : 1.0 ]
-        if [ op <= 0.0 ] return
-        w.screen.save[]
-        w.screen.set_opacity[ w.screen.get_opacity[] * op ]
-        super.draw[ w ]
-        w.screen.restore[]
-
-# an app on its way into the pane (compiling, then starting): the
-# avatar building it, the app's icon and name, and how far it is
 element BuildCard
     animated : true
     public inst : AppView
@@ -1171,25 +955,14 @@ element BuildCard
         opacity = clamp[ dt / 400.0, 0.0, 1.0 ]
         super.on_state[ m ]
 
-    func render [] -> Elements
-        t : Elements []
-        if [ !bounds ] return t
-        side : f32 [ round[ min[ bounds.w * 0.5, bounds.h * 0.45 ] ] ]
-        half : f32 [ round[ side * 0.5 ] ]
-        top  : f32 [ round[ bounds.h * 0.08 ] ]
-        t['avatar'] = BuildAvatar [ area: Region [
-            'l50%-{half}px t{top}px w{side}px h{side}px' ] ]
-        return t
-
     public func draw [ w: Window ]
         if [ w.draw_stage != CanvasType.screen || !bounds || !inst ]
             return
         cv : Canvas w.screen
-        side : f32 [ round[ min[ bounds.w * 0.5, bounds.h * 0.45 ] ] ]
-        top  : f32 [ round[ bounds.h * 0.08 ] + side ]
+        top : f32 [ round[ (bounds.h - 104.0) * 0.5 ] ]
         dir  : path (inst.src) ? inst.src.directory[] : null
         if [ dir && (!icon || '{icon.file}' != '{dir}') ]
-            orb : orbiter [ ux.app_object ]
+            orb : orb_of[ ux ]
             nm : string orb.install_name_of[ dir.filename[] ]
             ag : path '{install_root[]}/export/{nm}.agi'
             icon = AppIcon [ file: dir, module: true, agi: ag ]
@@ -1255,7 +1028,7 @@ LabelButton FindSwitch
 # the find line's replace text: Enter and Esc go to orbiter first
 element RepText
     func on_key [ ev: Event ]
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ orb ] orb.on_key[ ev ]
     style : CSS {
         layers.body:
@@ -1298,12 +1071,12 @@ element EditorTitle
     # orbiter reads its text
     func on_char [ ev: Event ]
         field_char[ a, ev ]
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ orb ] orb.on_char[ ev ]
         ev.no_default = true
 
     func on_key [ ev: Event ]
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         # the shown list's keys first (arrows, enter, copy, paste)
         if [ orb && ev.key.state && orb.nav_showing
              && !orb.newfile_view[ a ] && orb.nav_list_key[ ev ] ]
@@ -1446,7 +1219,7 @@ element ConsoleLine
 
     public func on_key [ ev: Event ]
         if [ !ev.key.state || ev.key.unicode != 257 ] return
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         # sent before the field empties: the line is the field's text
         if [ orb && edit && agent ]
             orb.console_agent[ edit, orb.pane_index_of[ a ] ]
@@ -1600,11 +1373,8 @@ element WinStrip
             area: l0 b0 r0 h1px
     }
 
-    func orb [] -> orbiter
-        return cast orbiter [ (ux) ? ux.app_object : null ]
-
     func on_press [ ev: Event ]
-        o : orb[]
+        o : orb_of[ ux ]
         # a press on its menus or buttons is theirs
         if [ !o || ev.origin != a ] return
         ev.no_default     = true
@@ -1612,7 +1382,7 @@ element WinStrip
         if [ ev.mouse.double_click ]
             o.dock_pane[ pane ]
             return
-        o.raise_pane[ pane ]
+        o.focus_title_pane[ pane ]
         held   = true
         pulled = false
         went   = 0.0
@@ -1621,7 +1391,7 @@ element WinStrip
         ux.set_capture[ a ]
 
     func on_move [ ev: Event ]
-        o : orb[]
+        o : orb_of[ ux ]
         if [ !held || !o ] return
         dx : f32 [ ev.mouse.delta.x ]
         dy : f32 [ ev.mouse.delta.y ]
@@ -1638,7 +1408,7 @@ element WinStrip
 
     func on_release [ ev: Event ]
         if [ held ] ux.release_capture[ a ]
-        o : orb[]
+        o : orb_of[ ux ]
         if [ pulled && o ] o.drop_free[ pane ]
         held   = false
         pulled = false
@@ -1659,11 +1429,8 @@ element BarGrab
     # dragged sideways: the desktop split in beside it
     intern split  : bool
 
-    func orb [] -> orbiter
-        return cast orbiter [ (ux) ? ux.app_object : null ]
-
     func on_press [ ev: Event ]
-        o : orb[]
+        o : orb_of[ ux ]
         # a double click: a free window docks (maximizes), as its
         # strip's own blank space does
         if [ ev.mouse.double_click && o && o.pane_floats[ pane ] ]
@@ -1686,7 +1453,7 @@ element BarGrab
         ev.no_propagation = true
 
     func on_move [ ev: Event ]
-        o : orb[]
+        o : orb_of[ ux ]
         if [ !held || !o ] return
         dx : f32 [ ev.mouse.delta.x ]
         dy : f32 [ ev.mouse.delta.y ]
@@ -1712,11 +1479,11 @@ element BarGrab
 
     func on_release [ ev: Event ]
         if [ held ] ux.release_capture[ a ]
-        o : orb[]
+        o : orb_of[ ux ]
         # a click on its blank space: the window selected, nothing
         # opened (on the document's name: its shade)
         if [ held && !pulled && !split && o ]
-            o.raise_pane[ pane ]
+            o.focus_title_pane[ pane ]
             if [ url ] o.bar_type_start[]
             # the document's shade: only from its name itself
             el [ a inherits BarDoc && (cast BarDoc [ a ]).on_label[] ]
@@ -1824,11 +1591,8 @@ element FreeGrip
     public side : i32
     intern held : bool
 
-    func orb [] -> orbiter
-        return cast orbiter [ (ux) ? ux.app_object : null ]
-
     func on_press [ ev: Event ]
-        o : orb[]
+        o : orb_of[ ux ]
         if [ !o ] return
         o.raise_pane[ pane ]
         held = true
@@ -1837,7 +1601,7 @@ element FreeGrip
         ev.no_propagation = true
 
     func on_move [ ev: Event ]
-        o : orb[]
+        o : orb_of[ ux ]
         # the corner takes both ways
         kind : i32 [ (side == 2 || side == 8) ? 2 : 1 ]
         if [ side == 3 || side == 12 ] kind = 5
@@ -1860,7 +1624,7 @@ element TabGhost
 
     public func draw [ w: Window ]
         if [ w.draw_stage != CanvasType.screen ] return
-        o : cast orbiter [ (ux) ? ux.app_object : null ]
+        o : orb_of[ ux ]
         if [ !o || o.tab_drag < 0 ] return
         nm : string o.pane_label[ o.tab_drag ]
         o.ghost_paint[ w.screen, w, nm, o.drop_hint[ w.last_move,
@@ -1921,7 +1685,7 @@ ResourceView ConsoleView
 # a close that orbiter acts on, by its id
 CloseBox PaneBox
     func closed []
-        o : cast orbiter [ (ux) ? ux.app_object : null ]
+        o : orb_of[ ux ]
         if [ o ] o.close_box[ a ]
 
 PaneBox IdeBox
@@ -2030,13 +1794,13 @@ element ConFind
     # the field edits, then the log follows its text
     func on_key [ ev: Event ]
         field_key[ a, ev ]
-        o : cast orbiter [ (ux) ? ux.app_object : null ]
+        o : orb_of[ ux ]
         if [ o ] o.con_find_edit[ a ]
         ev.no_default = true
 
     func on_char [ ev: Event ]
         field_char[ a, ev ]
-        o : cast orbiter [ (ux) ? ux.app_object : null ]
+        o : orb_of[ ux ]
         if [ o ] o.con_find_edit[ a ]
         ev.no_default = true
 
@@ -2054,7 +1818,7 @@ Console RunConsole
     # comes up focused and has the rest (its line at the foot takes
     # the app's input)
     public func on_char [ ev: Event ]
-        o : cast orbiter [ ux.app_object ]
+        o : orb_of[ ux ]
         # an agent's terminal: typing is the agent's
         if [ agent_term[] ]
             super.on_char[ ev ]
@@ -2073,7 +1837,7 @@ Console RunConsole
             super.on_key[ ev ]
             return
         s : ConsoleSession session[]
-        o : cast orbiter [ ux.app_object ]
+        o : orb_of[ ux ]
         if [ !s || !o || !ev.key.state ] return
         k : i32 [ ev.key.unicode ]
         f : string [ (o.con_filter) ? o.con_filter : '' ]
@@ -2098,7 +1862,7 @@ Console RunConsole
 
     func filter [] -> string
         if [ agent_term[] ] return null
-        o : cast orbiter [ (ux) ? ux.app_object : null ]
+        o : orb_of[ ux ]
         return (o && o.con_filter && o.con_filter.count > 0)
             ? o.con_filter : null
 
@@ -2116,26 +1880,12 @@ Console RunConsole
             i += 1
         if [ i == 0 || i >= ln.count || ((i32 ln.chars[ i ]) & 255) != 58 ]
             return 0
-        orb : cast orbiter [ ux.app_object ]
+        orb : orb_of[ ux ]
         if [ !orb ] return 0
         # the one console is the selected editor's
         ed : Editor orb.pane_at[ orb.active_pane ]
         if [ !ed || !ed.win_av[] ] return 0
         return (ed.win_av[].iid == n) ? 1 : 2
-
-
-Group ToolsHeader
-    style : CSS {
-        area: l0 t0 r0 h1.3
-        layers.hbar:
-            fill_color: #2480
-            box_shadow: inset 0 0 13px #8af2
-            stroke_width: 1
-            stroke_color: #fff1
-        layers.hdiv:
-            fill_color: #fff2
-            area: l0 b0px r0 h1px
-    }
 
 # per-source-file state; arguments is the first field, more to come
 class file_state
@@ -2239,18 +1989,6 @@ func orbiter.split_rect [ e: element ] -> rect
         r.y -= o.y
     return r
 
-# a pane's place in the panes' split: a free one's as drawn
-func orbiter.pane_spot [ pi: i32 ] -> rect
-    if [ pane_floats[ pi ] && pane_shown
-         && pi * 4 + 3 < pane_shown.count ]
-        return rect [ x: pane_shown[ pi * 4 ],
-            y: pane_shown[ pi * 4 + 1 ],
-            w: pane_shown[ pi * 4 + 2 ],
-            h: pane_shown[ pi * 4 + 3 ] ]
-    pv : element pane_view[ pi ]
-    if [ !pv || !pv.bounds ] return rect []
-    return split_rect[ pv ]
-
 # docked under another (not along the bar): its own strip, as a
 # free window's
 func orbiter.pane_below [ pi: i32 ] -> bool
@@ -2334,7 +2072,7 @@ func orbiter.pane_of [ e: element ] -> Editor
             return pane_at[ ev_.pane_index ]
         # the status bar, the side panel (the instance's properties)
         # and the console act for the selected editor
-        if [ e_ inherits StatusBar || e_ inherits SidePanel
+        if [ e_ inherits SideBar || e_ inherits SidePanel
              || e_ inherits RunBand || e_ inherits MenuDrawer ]
             return pane_at[ active_pane ]
     return null
@@ -2462,7 +2200,6 @@ func orbiter.split_half [ pi: i32 ] -> bool
 func orbiter.pane_showing [ av: AppView ] -> i32
     wv : u64 window_of[ av ]
     for [ q: i32 0, q < editor_slots.count, q += 1 ]
-        edq : Editor pane_at[ q ]
         if [ (wv != 0 && pane_window[ q ] == wv)
              || (wv == 0 && pane_av[ q ] == av) ]
             return q
@@ -2688,7 +2425,7 @@ func orbiter.pane_views [] -> Elements
                     'l{sx}px t{sy}px w{sw}px h{shh}px' ] ]
             # its piece of the screen's ground, as a docked pane
             # has under it
-            gv : AppView (pane_live[ i ]) ? pane_av[ i ] : null
+            gv : front_app[ i ]
             t['ground{i}'] = WinGround [ topmost: true, hide: out,
                 frosted: gv && !gv.ended && is_nav_av[ gv ],
                 animated: fo > 0.0,
@@ -2728,13 +2465,8 @@ func orbiter.tree_shows [ n: PaneNode, docked: Elements ] -> bool
 
 # the app a pane shows: its editor's, else its window's
 func orbiter.pane_instance [ pi: i32 ] -> AppView
-    ed : Editor pane_at[ pi ]
-    if [ pane_av[ pi ] ] return pane_av[ pi ]
-    wv : u64 pane_window[ pi ]
-    if [ wv != 0 && instances ]
-        for [ v: AppView ] in instances
-            if [ window_of[ v ] == wv ] return v
-    return null
+    av : pane_av[ pi ]
+    return (av) ? av : win_app[ pi ]
 
 # put out of view by minimize
 func orbiter.pane_hidden [ pi: i32 ] -> bool
@@ -2956,8 +2688,7 @@ func orbiter.tab_title [ pi: i32 ] -> string
     if [ nm.count == 0 ] return ''
     # an address app (aura): its name; the address is the field
     # after it, to edit
-    ed : Editor pane_at[ pi ]
-    rv : AppView (pane_live[ pi ]) ? pane_av[ pi ] : null
+    rv : front_app[ pi ]
     if [ rv && !rv.ended && pane_window[ pi ] == 0 && url_app[ rv ] ]
         return nm
     # a hosted app: its instance as the dock's menu names it
@@ -3188,6 +2919,11 @@ func orbiter.pane_menu []
     # only while its code shows: the edit mode
     if [ am && !'{am}'.starts_with[ fd ] && !pane_live[ active_pane ] ]
         add.push[ TrayEntry [ rule: true, depth: 1, check: -1 ] ]
+        action : own_entry[ 'Install', 'orb.install', 1 ]
+        index : install_at[ am.filename[] ]
+        if [ index >= 0 ] action.keys = inst_word[ index ]
+        if [ ed && ed.unsaved[] ] action.keys = 'saved version'
+        add.push[ action ]
         add.push[ own_entry[ 'Build', 'orb.build', 1 ] ]
         add.push[ own_entry[ 'Clean build', 'orb.clean', 1 ] ]
     for [ k: i32 add.count - 1, k >= 0, k -= 1 ]
@@ -3210,8 +2946,6 @@ func orbiter.pane_view_press [ ed: Editor, v: string ]
     find_showing = false
     force_update[]
 
-# the module a pane's app runs from ('' none): its group's key
-# (its source shown counts: the tab is that app's)
 # the pane's module updating: how far (build_frac), -2 if not
 func orbiter.pane_build [ pi: i32 ] -> f32
     ed : Editor pane_at[ pi ]
@@ -3219,38 +2953,6 @@ func orbiter.pane_build [ pi: i32 ] -> f32
     sp : path (rv && rv.src) ? rv.src : ((ed) ? ed.src : null)
     if [ !sp ] return -2.0
     return build_frac[ sp.directory[].filename[] ]
-
-func orbiter.pane_app [ pi: i32 ] -> string
-    ed : Editor pane_at[ pi ]
-    rv : AppView pane_av[ pi ]
-    if [ rv && rv.src && (!rv.ended || run_failed[ rv ]) ]
-        return '{rv.src.directory[]}'
-    if [ ed && ed.src ]
-        k : '{ed.src.directory[]}'
-        if [ app_runs[ k ].count > 0 ] return k
-    return ''
-
-func orbiter.free_runs [] -> vec AppView
-    r : vec AppView []
-    if [ !instances ] return r
-    shown : vec string []
-    for [ pi: i32 0, pi < editor_slots.count, pi += 1 ]
-        shown.push[ pane_app[ pi ] ]
-    for [ av: AppView ] in instances
-        if [ !av.src || av.slot < 0 || av.held || av.ended ]
-            continue
-        k : '{av.src.directory[]}'
-        seen : bool [ false ]
-        for [ s_: string ] in shown
-            if [ s_ == k ] seen = true
-        if [ !seen ] r.push[ av ]
-    return r
-
-# the pane's app takes a resource live: it can load another
-func orbiter.pane_loads [ pi: i32 ] -> bool
-    ed : Editor pane_at[ pi ]
-    rv : AppView pane_av[ pi ]
-    return rv && live_arg_of[ rv ] != null && !url_app[ rv ]
 
 # the file a pane shows as code, by its path from silver's folder
 # (src/silver-host.c); '' when it shows an app or no file
@@ -3271,15 +2973,9 @@ func orbiter.pane_code_file [ pi: i32 ] -> string
         return fs.mid[ rt.count, fs.count - rt.count ]
     return fs
 
-func orbiter.pane_app_on [ pi: i32 ] -> bool
-    ed : Editor pane_at[ pi ]
-    rv : AppView (pane_live[ pi ]) ? pane_av[ pi ] : null
-    return rv && !rv.ended && !rv.held && window_of[ rv ] == 0
-
 # the app a window runs (or ran): its editor's, else the one whose
 # program's window it shows
 func orbiter.pane_inst [ pi: i32 ] -> AppView
-    ed : Editor pane_at[ pi ]
     if [ pane_av[ pi ] ] return pane_av[ pi ]
     wid : u64 [ pane_window[ pi ] ]
     if [ wid == 0 ] return null
@@ -3292,10 +2988,6 @@ func orbiter.pane_inst [ pi: i32 ] -> AppView
 func orbiter.win_scale [] -> f64
     ds : f64 [ (win_ds > 0.0) ? f64[ win_ds ] : 1.0 ]
     return f64[ set_size ] / 22.0 * ds
-
-# a strip cell's width: the dock's, in whole pixels
-func orbiter.strip_cell [] -> f32
-    return round[ dock_w[] ]
 
 # the drawer belongs to a window's strip (a free or lower one):
 # it opens inside that window
@@ -3395,8 +3087,7 @@ func orbiter.take_send [ dt: string ]
 
 # the selected task: the active pane's running app, in view
 func orbiter.active_app [] -> AppView
-    ed : Editor pane_at[ active_pane ]
-    rv : AppView (pane_live[ active_pane ]) ? pane_av[ active_pane ] : null
+    rv : front_app[ active_pane ]
     return (rv && !rv.ended && !rv.held) ? rv : null
 
 # a task closed from its button: the process goes, its panes let
@@ -3459,14 +3150,21 @@ func orbiter.active_debugger [] -> dbg
 
 # a module's app in a pane: its instance; new_tab, a new one
 func orbiter.show_app [ ed: Editor, src: path, fresh: bool ]
-    if [ !ed || !src ] return
+    if [ ed ] show_app_at[ ed.pane_index, src, fresh ]
+
+func orbiter.show_app_at [ pi: i32, src: path, fresh: bool ]
+    if [ !src ] return
     # the registry decides: the one running, else a new one
     av_ : AppView inst_reg[].want[ src, null, '', fresh ]
     if [ insts.made ]
         fa : string file_args[ src ]
         av_.module_args = (fa && fa.count > 0) ? fa : module_args
+        # The host mounts launch paths before the first frame.
+        if [ project_browser[ src ]
+             && (!av_.module_args || !av_.module_args.count) ]
+            av_.module_args = arg_word[ '{project_root[]}' ]
         inst_made[ av_ ]
-    embed_app[ ed, av_ ]
+    embed_at[ pi, av_ ]
 
 # an instance shown in the pane, embedded and running
 func orbiter.embed_app [ ed: Editor, av: AppView ]
@@ -3533,7 +3231,6 @@ func orbiter.place_window [ wn: u64 ]
     steps : i32 [ 0 ]
     while [ p > 1 && pane < 0 && steps < 64 ]
         for [ i: i32 0, i < editor_slots.count, i += 1 ]
-            ed : Editor pane_at[ i ]
             rv : AppView pane_av[ i ]
             if [ rv && rv.slot >= 0 && host_app_pid[ rv.slot ] == p ]
                 pane = i
@@ -3889,6 +3586,27 @@ func orbiter.viewer_unshown [ p: path ] -> AppView
         if [ pane_showing[ av ] < 0 ] return av
     return null
 
+func orbiter.focus_title_pane [ i: i32 ]
+    raise_pane[ i ]
+    if [ qf_on ]
+        qf_on = false
+        qf_focus = false
+        force_update[]
+    desk_typing = false
+    if [ filter_focus == 'apps_filter' ] filter_focus = ''
+    if [ drawer_open && menu_kind != 'exchange' ] drawer_shut[]
+    if [ !ux || pane_empty[ i ] ] return
+    pv : element pane_view[ i ]
+    if [ !pv || !pv.elements ] return
+    body : element pane_body[ pv.elements[ 'split' ] ]
+    if [ body && body inherits AgentBox && body.elements ]
+        body = body.elements[ 'term' ]
+    if [ !body || body.hide ] return
+    if [ body inherits WaylandView ]
+        wlc_window_focus[ pane_window[ i ] ]
+    ux.set_focus[ body ]
+    ux.restyle = true
+
 # the pane comes to the top of the free ones and is selected
 func orbiter.raise_pane [ i: i32 ]
     if [ i != active_pane ]
@@ -3907,7 +3625,7 @@ func orbiter.raise_pane [ i: i32 ]
 func orbiter.fit_free [ i: i32, by_h: bool ]
     ed : Editor pane_at[ i ]
     pv : element pane_view[ i ]
-    rv : AppView (pane_live[ i ]) ? pane_av[ i ] : null
+    rv : front_app[ i ]
     if [ !rv || !rv.locked || rv.aw <= 0 || rv.ah <= 0 ] return
     # only while it shows live: paused, its code shows instead
     if [ rv.ended || rv.held || rv.paused || rv.stopped ] return
@@ -4390,28 +4108,16 @@ func orbiter.pane_close_el [ t: Elements, pi: i32, xr: f32 ] -> f32
     xc : f32 [ 3.0 * bh ]
     # the app's panel: its toggle beside the close, lit open (the
     # app keeps it open until it is pressed again)
-    ed : Editor pane_at[ pi ]
-    av : AppView (pane_live[ pi ]) ? pane_av[ pi ] : null
+    av : front_app[ pi ]
     if [ !av || av.ended || !av.has_panel ] return xr - xc
     t['ppanel_{pi}'] = bar_icon[ 'panel', 0.575, av.panel_on,
         false, xr - xc - cw, cw ]
     return xr - xc - cw
 
-# the file a window edits ('' none)
-func orbiter.ed_src_of [ pi: i32 ] -> string
-    ed : Editor pane_at[ pi ]
-    return (ed && ed.src) ? '{ed.src.absolute[]}' : ''
-
 # the commit page: back, the message, each changed file to take or
 # leave, the go (named for what it does there), what came of it
 func orbiter.commit_page_els [] -> Elements
-    t : Elements []
-    bk : TrayEntry back_entry[ 'Back' ]
-    mb : MenuBuild []
-    mb.row[ 'back', bk, -1, 0 ]
-    mb.finish[]
-    t['head'] = PanelRows [ elements: mb.out,
-        area: Region { l0 t0.3 r0 h1.35 } ]
+    t : page_head[ 'Back' ]
     gs : GitSnap nav.git_snap
     ct : Contrib nav.contrib_of[]
     st : RepoState (ct) ? ct.state : null
@@ -4519,8 +4225,7 @@ func orbiter.code_flip [ pi: i32 ]
 # it); the x after
 func orbiter.pane_outline_el [ t: Elements, pi: i32, x: f32,
                        pre: string ] -> f32
-    ed : Editor pane_at[ pi ]
-    av : AppView (pane_live[ pi ]) ? pane_av[ pi ] : null
+    av : front_app[ pi ]
     if [ !av || av.ended || !av.has_outline ] return x
     cw : f32 [ 1.33 * unit_px[] ]
     t['{pre}poutline_{pi}'] = bar_icon[ 'outline', 0.575,

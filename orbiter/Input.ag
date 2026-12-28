@@ -8,139 +8,97 @@ func orbiter.keys_up [] -> bool
                 || (set_keys == 'auto' && use_mobile) ]
     return on && ux && ux.words_wanted
 
-# a line from the agent through our socket: 'status <state> <text>'
 func orbiter.on_agent [ s: string ]
-    # a test's look at every window and instance: 'dump' (to the log)
+    if [ !s ] return
     if [ s == 'dump' ]
         state_dump[]
         return
-    # an app's orbiter button while this orbiter is open: 'coupled
-    # <mod>
-    # [picture]'. the app ends; its source, a held instance of it
-    # and its last picture come here, and this window comes forward
-    if [ s && s.count > 8 && s.mid[ 0, 8 ] == 'coupled ' ]
-        rest_ : string s.mid[ 8, s.count - 8 ].trim[]
-        sp_   : i32 [ rest_.index_of[ ' ' ] ]
-        mod_  : string [ (sp_ > 0) ? rest_.mid[ 0, sp_ ] : rest_ ]
-        shot : string [
-            (sp_ > 0)
-            ? rest_.mid[ sp_ + 1, rest_.count - sp_ - 1 ].trim[]
-            : '' ]
-        couple_app[ mod_, shot ]
+    cut : s.index_of[ ' ' ]
+    if [ cut <= 0 ] return
+    verb : s.mid[ 0, cut ]
+    rest : s.mid[ cut + 1, s.count - cut - 1 ]
+    if [ verb == 'status' ]
+        agent_status[ rest ]
         return
-    # the system's xdg-open: 'open <url>', beside what asked
-    if [ s && s.count > 5 && s.mid[ 0, 5 ] == 'open ' ]
-        open_beside[ s.mid[ 5, s.count - 5 ].trim[] ]
-        return
-    # an update coming in: 'update <piece> <of>', or 'update done'
-    if [ s && s.count > 7 && s.mid[ 0, 7 ] == 'update ' ]
-        ws : vec string s.mid[ 7, s.count - 7 ].trim[].split[ ' ' ]
-        if [ ws.count >= 2 ]
-            n  : f32 [ ws[ 0 ].integer_value[] ]
-            of : f32 [ ws[ 1 ].integer_value[] ]
-            if [ of > 0.0 ] upd_frac = clamp[ n / of, 0.0, 1.0 ]
-        el upd_frac = 1.0
-        upd_us = epoch_micros[]
-        if [ ux ] ux.restyle = true
-        return
-    # the system's capture and recording: 'system <mod> <slot> ...'
-    if [ s && s.count > 7 && s.mid[ 0, 7 ] == 'system ' ]
-        system_line[ s.mid[ 7, s.count - 7 ] ]
-        return
-    # the navigator app's picks: 'nav open <path>' and the rest
-    if [ s && s.count > 4 && s.mid[ 0, 4 ] == 'nav ' ]
-        nav_app_line[ s.mid[ 4, s.count - 4 ].trim[] ]
-        return
-    # 'run <program>': as its row in the search runs it
-    if [ s && s.count > 4 && s.mid[ 0, 4 ] == 'run ' ]
-        run_program[ path [ s.mid[ 4, s.count - 4 ].trim[] ],
-                     active_pane ]
-        return
-    # an app's menus opening its app: 'launch <module> [args]'
-    # with its arguments: a new instance of it, given them
-    if [ s && s.count > 7 && s.mid[ 0, 7 ] == 'launch ' ]
-        ln_ : string s.mid[ 7, s.count - 7 ].trim[]
-        sp_ : i32 [ ln_.index_of[ ' ' ] ]
-        if [ sp_ > 0 ]
+    if [ !rest.count ] return
+    text : rest.trim[]
+    if [ verb == 'open' ] open_beside[ text ]
+    el [ verb == 'system' ] system_line[ rest ]
+    el [ verb == 'nav' ] nav_app_line[ text ]
+    el [ verb == 'run' ] run_program[ path [ text ], active_pane ]
+    el [ verb == 'coupled' || verb == 'launch' ]
+        space : text.index_of[ ' ' ]
+        mod : (space > 0) ? text.mid[ 0, space ] : text
+        tail : (space > 0) ? text.mid[ space + 1,
+            text.count - space - 1 ] : ''
+        if [ verb == 'coupled' ] couple_app[ mod, tail.trim[] ]
+        el [ space > 0 ]
             drawer_shut[]
-            launch_args[ active_pane, ln_.mid[ 0, sp_ ],
-                ln_.mid[ sp_ + 1, ln_.count - sp_ - 1 ] ]
-            return
-        for [ ae: AppEntry ] in app_entries[]
-            if [ ae.name == ln_ ]
+            launch_args[ active_pane, mod, tail ]
+        el
+            for [ ae: AppEntry ] in app_entries[]
+                if [ ae.name != mod ] continue
                 drawer_shut[]
                 apps_pick[ active_pane, ae ]
                 break
-        return
-    # an agent on the platform: 'home <agent> <state> <words>'
-    if [ s && s.count > 5 && s.mid[ 0, 5 ] == 'home ' ]
-        hw : vec string s.mid[ 5, s.count - 5 ].trim[].split[ ' ' ]
-        if [ hw.count >= 2 ]
-            if [ !home_doing ]
-                home_doing = map string [ string ] []
-                home_words = map string [ string ] []
-            words : string ''
-            for [ k: i32 2, k < hw.count, k += 1 ]
-                words = (words.count > 0) ? '{words} {hw[ k ]}'
-                                          : hw[ k ]
-            home_doing[ hw[ 0 ] ] = hw[ 1 ]
-            home_words[ hw[ 0 ] ] = words
-            if [ ux ] ux.restyle = true
-        return
-    if [ !s || s.count < 7 || s.mid[ 0, 7 ] != 'status ' ] return
-    # a window's console asked: the agent's steps show there too
-    con_agent_status[ s.mid[ 7, s.count - 7 ] ]
-    # only an exchange orbiter opened (a capture sent, up or
-    # minimized) takes the agent's statuses: the session's other
-    # work, the user's terminal chat with it, is not orbiter's to
-    # show
+    el [ verb == 'update' ]
+        parts : text.split[ ' ' ]
+        if [ parts.count >= 2 ]
+            n : f32 [ parts[ 0 ].integer_value[] ]
+            total : f32 [ parts[ 1 ].integer_value[] ]
+            if [ total > 0.0 ] upd_frac = clamp[ n / total, 0.0, 1.0 ]
+        el upd_frac = 1.0
+        upd_us = epoch_micros[]
+        if [ ux ] ux.restyle = true
+    el [ verb == 'home' ]
+        parts : text.split[ ' ' ]
+        if [ parts.count < 2 ] return
+        if [ !home_doing ]
+            home_doing = map string [ string ] []
+            home_words = map string [ string ] []
+        words : string ''
+        for [ i: i32 2, i < parts.count, i += 1 ]
+            words = (words.count > 0) ? '{words} {parts[ i ]}'
+                                      : parts[ i ]
+        home_doing[ parts[ 0 ] ] = parts[ 1 ]
+        home_words[ parts[ 0 ] ] = words
+        if [ ux ] ux.restyle = true
+
+func orbiter.agent_status [ rest: string ]
+    space : rest.index_of[ ' ' ]
+    state : (space > 0) ? rest.mid[ 0, space ] : rest
+    words : (space > 0) ? rest.mid[ space + 1,
+        rest.count - space - 1 ] : ''
+    con_agent_status[ state, words ]
     if [ !ux || !ux.shot_ask ] return
-    rest : string s.mid[ 7, s.count - 7 ]
-    sp   : i32 [ rest.index_of[ ' ' ] ]
-    # done is final: nothing the agent sends after it (a
-    # notification that it waits, a late line) reopens the exchange
-    # or the button; only the user's next line ('sent') starts it
-    # again
-    st_ : string [ (sp > 0) ? rest.mid[ 0, sp ] : rest ]
-    if [ sp > 0 && st_ == 'description' ]
-        ux.agent_description[
-            rest.mid[ sp + 1, rest.count - sp - 1 ] ]
+    if [ space > 0 && state == 'description' ]
+        ux.agent_description[ words ]
         return
-    # the undo turns the avatar; the note follows on the rewind's
-    # answer
-    if [ st_ == 'rewind' && agent_av ] agent_av.undo[]
-    if [ agent_done && st_ != 'sent' && st_ != 'rewind' ]
-        if [ sp > 0 && st_ == 'note' ]
-            agent_note = rest.mid[ sp + 1, rest.count - sp - 1 ]
-            ux.agent_note[ st_, agent_note ]
+    if [ space > 0 && state == 'diff' ]
+        ux.agent_diff[ words ]
+        if [ !agent_done ] agent_changed = true
+        return
+    if [ state == 'rewind' && agent_av ] agent_av.undo[]
+    # Late notes must not reopen a finished exchange.
+    if [ agent_done && state != 'sent' && state != 'rewind' ]
+        if [ space > 0 && state == 'note' ]
+            agent_note = words
+            ux.agent_note[ state, words ]
             ux.restyle = true
-        el [ sp > 0 && st_ == 'diff' ]
-            ux.agent_diff[ rest.mid[ sp + 1, rest.count - sp - 1 ] ]
         return
-    # a diff line goes to the panel, never to the bar or the notes
-    if [ sp > 0 && rest.mid[ 0, sp ] == 'diff' ]
-        ux.agent_diff[ rest.mid[ sp + 1, rest.count - sp - 1 ] ]
-        agent_changed = true
-        return
-    agent_state = (sp > 0) ? rest.mid[ 0, sp ] : rest
-    agent_note  = (sp > 0) ? rest.mid[ sp + 1,
-                                       rest.count - sp - 1 ] : ''
-    # 'sent' is the user's own line: not the agent's word, and not
-    # done
-    if [ ux ]
-        if [ agent_state != 'sent' ]
-            ux.agent_note[ agent_state, agent_note ]
-        ux.agent_busy = agent_state == 'busy'
-    agent_done = agent_state == 'done'
-    if [ agent_state == 'idle' || agent_state == 'sent' ]
-        agent_note    = ''
+    agent_state = state
+    agent_note = words
+    if [ state != 'sent' ] ux.agent_note[ state, words ]
+    ux.agent_busy = state == 'busy'
+    agent_done = state == 'done'
+    if [ state == 'idle' || state == 'sent' ]
+        agent_note = ''
         agent_changed = false
-    # a send: its agent and model are the next exchange's too
-    if [ agent_state == 'sent' && ux && ux.agent_pick ]
+    if [ state == 'sent' && ux.agent_pick ]
         agent_last = ux.agent_pick
         model_last = ux.model_pick
         save_session[]
-    if [ ux ] ux.restyle = true
+    ux.restyle = true
 
 func orbiter.on_host [ mt: i32, wp: i32, lp: i32, xp: i32 ]
     if [ mt != 1 ] return
@@ -170,6 +128,30 @@ func orbiter.on_host [ mt: i32, wp: i32, lp: i32, xp: i32 ]
             orbit_flushing = true
         host_live_set[ 0 ]
 
+func orbiter.queue_args [ field: element ]
+    args_field = field
+    args_editor = pane_of[ field ]
+    args_sync = true
+
+func orbiter.store_args [ field: element, ed: Editor ]
+    if [ !field ] return
+    info : info_ae && field.parent && field.parent.id == 'info_props'
+    state : (info) ? fstate[ info_src[] ] : args_state_of[ ed ]
+    if [ !state ] return
+    if [ field.parent && field.parent inherits LaunchPanel ]
+        panel : LaunchPanel field.parent
+        state.args = panel.compose[]
+        # The app card edits defaults for future starts.
+        if [ !info ]
+            av : ed.win_av[]
+            if [ av ]
+                av.module_args = state.args
+                if [ !av.ended ] push_live[ panel, av, field ]
+        if [ ux ] ux.restyle = true
+    el state.args = (field.edit) ? field.edit : ''
+    state.args.hold[]
+    save_session[]
+
 func orbiter.on_overlay [ cv: Canvas ]
     # Sliders handle the press before it reaches the app.
     if [ menu_slide > 0.0 ]
@@ -193,41 +175,13 @@ func orbiter.on_overlay [ cv: Canvas ]
                     if [ !slider.changed ] continue
                     slider.changed = false
                 el continue
-                args_field  = field
-                args_editor = pane_of[ field ]
-                args_sync   = true
-    # run args are per source file, kept in the session state: the
-    # field's edit is the one source, copied after the layer edited
-    # it
+                queue_args[ field ]
     if [ args_sync ]
         args_sync = false
-        # a card's info panel edits its module's own config
-        inf_ : bool [ info_ae && args_field && args_field.parent
-            && args_field.parent.id == 'info_props' ]
-        fs_ : file_state (inf_) ? fstate[ info_src[] ]
-            : args_state_of[ args_editor ]
-        if [ fs_ && args_field ]
-            if [
-                args_field.parent
-                && args_field.parent inherits LaunchPanel ]
-                lp_ : LaunchPanel args_field.parent
-                fs_.args = lp_.compose[]
-                # the instance keeps its own args; the file's config
-                # follows the last edit
-                aav : AppView args_editor.win_av[]
-                if [ !inf_ && aav ] aav.module_args = fs_.args
-                if [ !inf_ && args_editor.win_av[]
-                     && !args_editor.win_av[].ended ]
-                    push_live[ lp_, args_editor.win_av[], args_field ]
-                if [ ux ] ux.restyle = true
-            el fs_.args = (args_field.edit) ? args_field.edit : ''
-            fs_.args.hold[]
-            save_session[]
+        store_args[ args_field, args_editor ]
     for [ i: i32 0, i < editor_slots.count, i += 1 ]
-        ed : Editor pane_at[ i ]
-        if [ !pane_av[ i ] || !pane_live[ i ] ] continue
-        av : AppView pane_av[ i ]
-        if [ !av.have_frame || av.fade_us == 0 ] continue
+        av : front_app[ i ]
+        if [ !av || !av.have_frame || av.fade_us == 0 ] continue
         fal : f32 [ f32[ epoch_micros[] - av.fade_us ] / 400000.0 ]
         if [ fal >= 1.0 ] continue
         if [ fal < 0.0 ] fal = 0.0
@@ -238,7 +192,7 @@ func orbiter.on_overlay [ cv: Canvas ]
         pv_ : element pane_view[ i ]
         at_ : element [ (pv_ && pv_.elements) ? pv_.elements['text']
                         : null ]
-        if [ !at_ || !(at_ inherits AppPane) ] at_ = ed
+        if [ !at_ || !(at_ inherits AppPane) ] at_ = pane_at[ i ]
         if [ !at_ ] continue
         for [ p: element* at_, p, p = p.parent ]
             if [ p.bounds ]
@@ -310,6 +264,244 @@ func orbiter.on_inspect [ hits: vec StyleHit ]
     h : StyleHit hits[ 0 ]
     if [ h.file ] open_at_line[ h.file, active_pane, h.line ]
 
+func orbiter.run_press [ ev: Event, name: string ] -> bool
+    if [ name == 'vol_mute' ]
+        mav : active_app[]
+        if [ mav ] mav.vol_mute = !mav.vol_mute
+        el
+            master_mute = !master_mute
+            host_master_set[ master_vol, (master_mute) ? 1 : 0 ]
+        if [ ux ] ux.restyle = true
+        return true
+    if [ name == 'error' ]
+        goto_error[]
+        return true
+    if [ name == 'play' ]
+        dl : (debuggers) ? debuggers[ active_target ] : null
+        if [ dl && dl.active ]
+            dl.stop[]
+            clear_stop_lines[]
+        el
+            if [ projects && projects[ active_target ] ]
+                run_node[ active_target ]
+            el start_debug[ active_target ]
+        return true
+    if [ name == 'portal_open' ]
+        if [ nav.nav_root ] pick_deliver[ nav.nav_root ]
+        return true
+    if [ name == 'app_run' || name == 'continue' || name == 'pause'
+         || name == 'step_next' || name == 'step_in'
+         || name == 'step_out' ]
+        ed : pane_of[ ev.target ]
+        if [ !ed ] ed = pane_at[ active_pane ]
+        av : (ed) ? ed.win_av[] : null
+        src : (ed) ? module_src_of[ ed ] : null
+        running : av && !av.ended && !av.held
+        if [ name == 'app_run' ]
+            if [ src && (ev.key.shift || ev.key.ctrl || ev.key.meta) ]
+                show_app[ ed, src, true ]
+            el [ running ] ed_run[ ed, false ]
+            el [ src ] show_app[ ed, src, false ]
+        el [ name == 'pause' && src && !running ]
+            show_app[ ed, src, false ]
+        el
+            ds : (av && stopped_at[ av ]) ? av.debugger
+                : stopped_debugger[]
+            if [ name != 'pause' && ds ]
+                if [ name == 'continue' ]
+                    ds.cont[]
+                    if [ av ] av.paused = false
+                el [ name == 'step_next' ] ds.step_over[]
+                el [ name == 'step_in' ] ds.step_into[]
+                el ds.step_out[]
+            el [ av ] instance_action[ ed, av, name ]
+        if [ ev.target ] ev.target.ux.restyle = true
+        return true
+    if [ name == 'agent_ask' ]
+        eda : pane_of[ ev.target ]
+        if [ eda && eda.src && ux ]
+            ux.exchange_open[ eda.src, eda.sel_line + 1, true ]
+        return true
+    if [ name == 'home_mod' ]
+        edh : pane_of[ ev.target ]
+        pih : (edh) ? edh.pane_index : active_pane
+        hs : home_src[]
+        if [ edh && edh.src && hs && '{edh.src}' == '{hs}' ]
+            au_live_switch[ home_mod.chars ]
+        el [ hs ]
+            open_in_pane[ hs, pih ]
+            again : pane_at[ pih ]
+            if [ again && home_av ]
+                again.win_set[ home_av ]
+                again.win_front[ false ]
+            if [ ux ] ux.restyle = true
+        return true
+    if [ name == 'side_menu' || name == 'side_scenes' ]
+        tab : (name == 'side_scenes') ? 'scenes' : 'instances'
+        inst_hidden = side_tab == tab && !inst_hidden
+        side_tab = tab
+    el [ name.starts_with[ 'ichip:' ] ]
+        pi : (drawer_pane >= 0) ? drawer_pane : active_pane
+        av : pane_av[ pi ]
+        if [ av ] av.instr_select[ name.mid[ 6, name.count - 6 ] ]
+    el [ name == 'pfoot_band' ]
+        pi : pane_index_of[ ev.target ]
+        if [ !ide_on[ pi ] ] console_show[ pi ]
+        el con_band = !con_band
+    el [ name.starts_with[ 'pfoot_' ] ]
+        fp : name.split[ ':' ]
+        fq : i32 [ (fp.count == 2)
+            ? fp[ 1 ].integer_value[] : active_pane ]
+        if [ fp[ 0 ] == 'pfoot_con' ]
+            if [ ide_on[ fq ] ] side_off = !side_off
+            el
+                side_off = false
+                gear_press[ fq, false ]
+            if [ ux ] ux.restyle = true
+            return true
+        sd : (fp[ 0 ] == 'pfoot_dbg') ? pane_at[ fq ] : null
+        rl : (sd) ? run_of[ sd.src ] : ''
+        if [ rl.count > 0 ]
+            run_line[ rl, fq ]
+            sdv : sd.win_av[]
+            if [ sdv ]
+                sdv.prog_debug = !release_for[ fq ]
+                sdv.origin = sd.src
+        el [ sd && sd.src && sd.src.ext[] == 'ag' ]
+            inst_debug_next = !release_for[ fq ]
+            ed_start[ sd, shift_down ]
+            inst_debug_next = false
+            pending_run = sd.pane_index
+        el
+            ms : pane_mod_src[ fq ]
+            mf : (sd && sd.src) ? sd.src
+                : ((ms) ? ms.parent_dir[] : null)
+            if [ mf ]
+                tm : path '{mf}/{mf.filename[]}.ag'
+                if [ mf.is_dir[] && tm.exists[] ]
+                    dock_launch[ mf, false ]
+                el open_in_pane[ mf, active_pane ]
+        force_update[]
+    el [ name.starts_with[ 'tdbg:' ] ]
+        ps : name.split[ ':' ]
+        av : (ps.count == 3)
+            ? instance_by[ ps[ 1 ].integer_value[] ] : null
+        if [ av ]
+            ed : Editor null
+            for [ q: i32 0, q < editor_slots.count, q += 1 ]
+                if [ pane_av[ q ] == av ] ed = pane_at[ q ]
+            if [ !ed ] ed = pane_at[ active_pane ]
+            lq : pane_showing[ av ]
+            if [ ps[ 2 ] == 'console' ]
+                con_flip[ (lq >= 0) ? lq : active_pane ]
+            el
+                if [ ps[ 2 ] == 'continue' ] av.paused = false
+                own : av_code[ av ]
+                instance_action[ ed, av, ps[ 2 ] ]
+                if [ ps[ 2 ] == 'stop' && own && lq >= 0 ]
+                    bind_pane[ own, lq ]
+                if [ ps[ 2 ] == 'continue' && av.prog_debug ]
+                    show_instance[ av.iid,
+                        (lq >= 0) ? lq : active_pane ]
+    el return false
+    if [ ux ] ux.restyle = true
+    return true
+
+func orbiter.bar_press [ ev: Event, name: string ] -> bool
+    if [ ev.target inherits BarCrumb ]
+        crumb_press[ cast BarCrumb [ ev.target ] ]
+    el [ name == 'rec_saved' && rec_path ]
+        drawer_shut[]
+        open_in_pane[ path '{rec_path}', active_pane ]
+    el [ name == 'dev_connect' ] device_connect[]
+    el [ name == 'bar_find_btn' ] bar_find_toggle[]
+    el [ name == 'dev_add' ] device_add[]
+    el [ name == 'dev_restart' || name == 'dev_off'
+         || name == 'dev_orbiter' || name == 'dev_log'
+         || name == 'dev_remove' ]
+        device_press[ name ]
+    el [ name && name.starts_with[ 'svc_' ] ]
+        service_toggle[ name.mid[ 4, name.count - 4 ] ]
+    el [ name == 'rec_toggle' ]
+        rec_toggle[]
+        if [ ux ] ux.restyle = true
+    el [ name && name.starts_with[ 'ctab_' ] ]
+        menu_top = name.mid[ 5, name.count - 5 ].integer_value[]
+        menu_page = ''
+        if [ ux ] ux.restyle = true
+    el [ name && name.starts_with[ 'xchip_' ] ]
+        nm : name.mid[ 6, name.count - 6 ]
+        if [ nm == 'time zone' || nm == 'fixed width'
+             || nm == 'tool font' ]
+            set_open = ''
+            if [ nm == 'time zone' ] zone_popup[]
+            el font_popup[ nm ]
+            return true
+        set_open = (set_open == nm) ? '' : nm
+        if [ ux ] ux.restyle = true
+    el [ name && name.starts_with[ 'xopt_' ] && set_open.count > 0 ]
+        prefix : 'xopt_{set_open}_'
+        if [ name.starts_with[ prefix ] ]
+            k : name.mid[ prefix.count,
+                name.count - prefix.count ].integer_value[]
+            for [ p: Prop ] in setting_props[ sys_view ]
+                if [ p.ident == set_open && p.stops
+                     && k >= 0 && k < p.stops.count ]
+                    setting_set[ p.ident, p.stops[ k ] ]
+            set_open = ''
+        if [ ux ] ux.restyle = true
+    el [ name == 'schip_menu' ] scene_menu[]
+    el [ name.starts_with[ 'ti_' ] && ev.target inherits TaskWin ]
+        ti : cast TaskWin [ ev.target ]
+        # A pin can still move until the button comes up.
+        if [ ti.pin && ti.pin.count > 0 && ux ]
+            task_held = ti.pin
+            task_moved = false
+            tab_x0 = ux.mouse.x
+            ux.set_capture[ a ]
+        el task_icon_press[ ti ]
+    el [ name.starts_with[ 'tw_' ] ]
+        task_win_press[ name.mid[ 3, name.count - 3 ].integer_value[] ]
+    el [ name.starts_with[ 'tc_' ] ]
+        task_cell_press[ name.mid[ 3, name.count - 3 ] ]
+    el [ sys_pick[ name ] ] return true
+    el [ name == 'bar_url' ]
+        grab : cast BarGrab [ find_el[ a, 'bar_grab' ] ]
+        if [ grab ] grab.on_press[ ev ]
+        el bar_type_start[]
+    el [ name == 'bar_page' ]
+        ed : pane_at[ active_pane ]
+        av : (ed) ? ed.win_av[] : null
+        mod : (ed && av) ? ed.page_module[ av.app_address ]
+            : ''
+        if [ mod.count > 0 ]
+            hp : pane_new[]
+            save_session[]
+            page_pane = hp
+            page_mod  = mod
+            page_url  = av.app_address
+            force_update[]
+    el [ name == 'system' ]
+        if [ ux ] ux.restyle = true
+    el [ name == 'bar_title' || name == 'bar_signal' ]
+        if [ sys_up[] ]
+            sys_under = false
+            menu_kind = 'system'
+            drawer_shut[]
+        el drawer_toggle[ 'system', false ]
+    el
+        at : name.index_of[ 'poutline_' ]
+        outline : at >= 0
+        if [ !outline && !name.starts_with[ 'ppanel_' ] ]
+            return ev.target inherits CloseBox
+        start : (outline) ? at + 9 : 7
+        pi : name.mid[ start, name.count - start ].integer_value[]
+        av : pane_av[ pi ]
+        if [ av && av.slot >= 0 ]
+            host_post2[ av.slot, 1, i32[ HM.panel ],
+                (outline) ? 1 : 0, 0, 0 ]
+    return true
+
 func orbiter.on_press [ ev: Event ]
     # a menu up as this press began (it may shut it below)
     press_menu = drawer_open
@@ -327,10 +519,8 @@ func orbiter.on_press [ ev: Event ]
     if [ task_pop && !pop_holds[ ev.target ] ]
         task_pop = null
         force_update[]
-    # the console's agent menu: the press that opened it keeps it
-    if [ agent_pop && agent_pop_new ] agent_pop_new = false
-    el [ agent_pop && !pop_holds[ ev.target ] ]
-        agent_pop = null
+    if [ agent_pop && !pop_holds[ ev.target ] ]
+        agent_pop = false
         force_update[]
     if [ tab_pop && !pop_holds[ ev.target ] ]
         tab_pop = null
@@ -451,7 +641,7 @@ func orbiter.on_press [ ev: Event ]
         # a pane showing a running app: the finder on the folder
         # of the app's resource, the pick goes to the app (its
         # orbiter bar's dialog, hosted)
-        hv : AppView (pane_live[ tpi ]) ? pane_av[ tpi ] : null
+        hv : front_app[ tpi ]
         # a program's window: the navigator, never its console's
         # argument pick
         if [ hv && window_of[ hv ] != 0 ] hv = null
@@ -473,86 +663,20 @@ func orbiter.on_press [ ev: Event ]
     # one of the app's views: the pane shows the app in that view;
     # the lit one again, the app's source
     if [ ev.target.id.starts_with[ 'view_' ]
-         && ev.target inherits ArgButton ]
+         && ev.target inherits AppViewButton ]
         vpi : i32 pane_place[ ev.target ]
         av : AppView pane_av[ vpi ]
         if [ av && !av.ended && av.slot >= 0 ]
             vi : i32 [ ev.target.id.mid[ 5,
                 ev.target.id.count - 5 ] ]
-            lit : bool [ pane_live[ vpi ] && av.app_view_on == vi ]
-            if [ !pane_live[ vpi ] ] embed_at[ vpi, av ]
+            live : pane_live[ vpi ]
+            lit : live && av.app_view_on == vi
+            if [ !live ] embed_at[ vpi, av ]
             host_post2[ av.slot, 1, i32[ HM.view ], (lit) ? -1 : vi,
                         0, 0 ]
         ev.no_default     = true
         ev.no_propagation = true
         return
-    # another instance's chip: a press shows it in this pane; with
-    # shift its file is picked anew too; cmd: another
-    if [
-        ev.target inherits ArgButton && ev.target.id != 'arg_edit'
-        && ev.target.id.starts_with[ 'arg_' ] ]
-        oc : ArgButton ev.target
-        po : Editor pane_of[ ev.target ]
-        if [ ev.key.ctrl || ev.key.meta ]
-            arg_new[ po ]
-        el [ po && oc.inst ]
-            embed_app[ po, oc.inst ]
-            session_dirty = true
-            # a file argument picks anew; a typed one is not
-            # browsed (its chip edits once shown)
-            bm : string band_mod_of[ po ]
-            dq : Prop default_prop[ bm ]
-            fl : bool [ dq && (dq.type == 'resource'
-                || dq.type == 'path') ]
-            if [ ev.key.shift && fl ]
-                da : string default_arg_of[ oc.inst.module_args ]
-                pick_default[ po, null, bm, da ]
-        if [ ux ] ux.restyle = true
-        ev.no_default     = true
-        ev.no_propagation = true
-        return
-    # a resource argument: a press selects it; shift picks its file
-    # anew; cmd starts another instance on a new pick
-    if [
-        ev.target.id == 'arg_edit' && ev.target inherits ArgButton ]
-        ab : ArgButton ev.target
-        if [ ev.key.ctrl || ev.key.meta ]
-            arg_new[ pane_of[ ev.target ] ]
-            ev.no_default     = true
-            ev.no_propagation = true
-            return
-        # shift: a file picks anew; a typed argument is edited
-        if [ ev.key.shift && ab.resource ]
-            ps : Editor pane_of[ ev.target ]
-            if [ ps ]
-                bm : string band_mod_of[ ps ]
-                pick_default[ ps, null, bm, ab.value ]
-            ev.no_default     = true
-            ev.no_propagation = true
-            return
-        # a press selects it: the pane shows the app; selected, it
-        # goes back to the source while the app runs on
-        if [ !ev.key.shift ]
-            ppi : i32 pane_place[ ev.target ]
-            rv : AppView pane_av[ ppi ]
-            if [ rv && !pane_live[ ppi ] ]
-                embed_at[ ppi, rv ]
-            el [ rv ]
-                # its code in front: edit mode from now
-                pane_show_code[ ppi ]
-                session_dirty = true
-            if [ ux ] ux.restyle = true
-            ev.no_default     = true
-            ev.no_propagation = true
-            return
-        # a new edit starts empty; esc leaves the value as it was
-        if [ !ux || ux.focus != ab ]
-            ab.edit       = ''
-            ab.sel_col    = 0
-            ab.anchor_col = 0
-            ab.label      = ''
-        ab.focusable = true
-        if [ ux ] ux.set_focus[ ab ]
     # working in a pane makes it active: keys act where you are
     epv : Editor pane_of[ ev.target ]
     if [
@@ -594,457 +718,12 @@ func orbiter.on_press [ ev: Event ]
                     ev.no_default = true
                     if [ ev.target ] ev.target.ux.restyle = true
                 return
-    # avatar pane titlebar toggle: hide/show the 3D avatar view
-    if [ ev.target.id == 'avatar_hide' ]
-        show_avatar = !show_avatar
-        if [ ev.target ] ev.target.ux.restyle = true
-        force_update[]
-        return
-    if [ ev.target.id == 'mute' ]
-        app_muted = !app_muted
-        if [ ev.target ] ev.target.ux.restyle = true
-        ev.no_default = true
-        return
-    # the bottom bar's sound: mute the mode's own, or pick the mode
-    if [ ev.target.id == 'vol_mute' ]
-        mav : AppView active_app[]
-        if [ mav ] mav.vol_mute = !mav.vol_mute
-        el
-            master_mute = !master_mute
-            host_master_set[ master_vol, (master_mute) ? 1 : 0 ]
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    if [
-        ev.target.id == 'error' || ev.target.id == 'our_app_error' ]
-        goto_error[]
-        ev.no_default = true
-        return
-    if [ ev.target.id == 'play' ]
-        dl : dbg (debuggers) ? debuggers[ active_target ] : null
-        if [ dl && dl.active ]
-            dl.stop[]
-            clear_stop_lines[]
-        el
-            pn : Project (projects) ? projects[
-                active_target ] : null
-            if [ pn ]
-                run_node[ active_target ]
-            el
-                # no build node — debug the built binary by name
-                # alone
-                start_debug[ active_target ]
-        ev.no_default = true
-        return
-    # the instance panel's group renames itself to the pressed
-    # segment
-    if [
-        ev.target.id == 'continue' || ev.target.id == 'step_next'
-        || ev.target.id == 'pause' ||
-         ev.target.id == 'step_in'  || ev.target.id == 'step_out' ]
-        # the status bar is in no pane: the active one
-        eds : Editor pane_of[ ev.target ]
-        if [ !eds ] eds = pane_at[ active_pane ]
-        rvp : AppView (eds) ? eds.win_av[] : null
-        msp : path (eds) ? module_src_of[ eds ] : null
-        ds : dbg stopped_debugger[]
-        # a title's steps: its pane's instance's debugger
-        if [ rvp && stopped_at[ rvp ] ] ds = rvp.debugger
-        if [ ev.target.id == 'pause' && msp
-                && !(rvp && !rvp.ended && !rvp.held) ]
-            show_app[ eds, msp, false ]
-        el [ ev.target.id != 'pause' && ds ]
-            if [ ev.target.id == 'continue' ]
-                ds.cont[]
-                # running again: the next pause pauses
-                if [ rvp ] rvp.paused = false
-            el [ ev.target.id == 'step_next' ] ds.step_over[]
-            el [ ev.target.id == 'step_in' ]   ds.step_into[]
-            el                                  ds.step_out[]
-        el [ eds && eds.win_av[] ]
-            instance_action[ eds, eds.win_av[], ev.target.id ]
-        if [ ev.target ] ev.target.ux.restyle = true
-        ev.no_default = true
-        return
-    # a program's folder pick answered with the folder shown
-    if [ ev.target.id == 'portal_open' ]
-        if [ nav.nav_root ] pick_deliver[ nav.nav_root ]
-        ev.no_default = true
-        return
-    # the title's run: shift or cmd adds an instance, else a running
-    # one stops
-    if [ ev.target.id == 'app_run' ]
-        edr : Editor pane_of[ ev.target ]
-        if [ !edr ] edr = pane_at[ active_pane ]
-        msr : path (edr) ? module_src_of[ edr ] : null
-        rvr : AppView (edr) ? edr.win_av[] : null
-        if [ msr && (ev.key.shift || ev.key.ctrl || ev.key.meta) ]
-            show_app[ edr, msr, true ]
-        el [ rvr && !rvr.ended && !rvr.held ]
-            ed_run[ edr, false ]
-        el [ msr ]
-            show_app[ edr, msr, false ]
-        if [ ev.target ] ev.target.ux.restyle = true
-        ev.no_default = true
-        return
-    if [ ev.target.id == 'agent_ask' ]
-        eda : Editor pane_of[ ev.target ]
-        log 'AGENTASK press pane={bool[eda]} src={(eda && eda.src) ? string[eda.src] : "none"} line={(eda) ? eda.sel_line : -1}'
-        if [ eda && eda.src && ux ]
-            ux.exchange_open[ eda.src, eda.sel_line + 1, true ]
-        ev.no_default = true
-        return
-    # the title's toggle: the pane's app in Embed, else PIP
-    # the pinned app: away from it, back to its source; on its
-    # source, back to the app itself in this window
-    if [ ev.target.id == 'home_mod' ]
-        edh : Editor pane_of[ ev.target ]
-        pih : i32 [ (edh) ? edh.pane_index : active_pane ]
-        hs : path home_src[]
-        if [ edh && edh.src && hs && '{edh.src}' == '{hs}' ]
-            au_live_switch[ home_mod.chars ]
-        el [ hs ]
-            open_in_pane[ hs, pih ]
-            # and the instance it came from is selected again, with
-            # its pip
-            edh2 : Editor pane_at[ pih ]
-            if [ edh2 && home_av ]
-                edh2.win_set[ home_av ]
-                edh2.win_front[ false ]
-            if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    if [
-        ev.target.id == 'side_menu'
-        || ev.target.id == 'side_scenes' ]
-        tb : string [
-            (ev.target.id == 'side_scenes') ? 'scenes'
-            : 'instances' ]
-        # the lit tab folds the panel; another switches to it; any
-        # opens a folded one
-        inst_hidden = side_tab == tb && !inst_hidden
-
-        side_tab    = tb
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    # the foot's mode: play runs a debug build, or a release one
-    # an instrument chip in the app menu's page: that one on
-    if [ ev.target.id.starts_with[ 'ichip:' ] ]
-        mp : i32 [ (drawer_pane >= 0) ? drawer_pane : active_pane ]
-        iv : AppView pane_av[ mp ]
-        nm : string ev.target.id.mid[ 6, ev.target.id.count - 6 ]
-        if [ iv ] iv.instr_select[ nm ]
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    # the bar's console: under the code or app, or away
-    if [ ev.target.id == 'pfoot_band' ]
-        bp : i32 pane_index_of[ ev.target ]
-        # out of IDE mode: into it, with the console
-        if [ !ide_on[ bp ] ] console_show[ bp ]
-        el con_band = !con_band
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    # a code window's foot: its console, or a debug start
-    if [ ev.target.id.starts_with[ 'pfoot_' ] ]
-        fp : vec string ev.target.id.split[ ':' ]
-        fq : i32 [ (fp.count == 2)
-            ? i32[ fp[ 1 ].integer_value[] ] : active_pane ]
-        # the agent side: hidden or shown in IDE mode; out of it,
-        # IDE mode with the side
-        if [ fp[ 0 ] == 'pfoot_con' ]
-            if [ ide_on[ fq ] ] side_off = !side_off
-            el
-                side_off = false
-                gear_press[ fq, false ]
-            if [ ux ] ux.restyle = true
-            ev.no_default = true
-            return
-        # a new instance, debug or release by the toggle; a
-        # program (export run) runs as its card runs it
-        sd : Editor (fp[ 0 ] == 'pfoot_dbg') ? pane_at[ fq ] : null
-        rl : string (sd) ? run_of[ sd.src ] : ''
-        if [ rl.count > 0 ]
-            run_line[ rl, fq ]
-            sdv : AppView (sd) ? sd.win_av[] : null
-            if [ sdv ]
-                sdv.prog_debug = !release_for[ fq ]
-                sdv.origin = sd.src
-        # shift held: a clean rebuild first (its card shows it all)
-        # a source file: its module started from its editor
-        el [ sd && sd.src && sd.src.ext[] == 'ag' ]
-            inst_debug_next = !release_for[ fq ]
-            ed_start[ sd, shift_down ]
-            inst_debug_next = false
-            pending_run = sd.pane_index
-        # else the window's own module (its folder, or no file): run
-        # as its icon runs it
-        el
-            ms : path pane_mod_src[ fq ]
-            mf : path [ (sd && sd.src) ? sd.src
-                : ((ms) ? ms.parent_dir[] : null) ]
-            if [ mf ]
-                tm : path '{mf}/{mf.filename[]}.ag'
-                if [ mf.is_dir[] && tm.exists[] ]
-                    dock_launch[ mf, false ]
-                el open_in_pane[ mf, active_pane ]
-        if [ ux ] ux.restyle = true
-        force_update[]
-        ev.no_default = true
-        return
-    # a task's debug bar: its own instance's debugger
-    if [ ev.target.id.starts_with[ 'tdbg:' ] ]
-        ps : vec string ev.target.id.split[ ':' ]
-        av : AppView (ps.count == 3)
-            ? instance_by[ i32[ ps[ 1 ].integer_value[] ] ] : null
-        if [ av ]
-            ed : Editor null
-            for [ q: i32 0, q < editor_slots.count, q += 1 ]
-                eq : Editor pane_at[ q ]
-                if [ pane_av[ q ] == av ] ed = eq
-            if [ !ed ] ed = pane_at[ active_pane ]
-            lq : i32 pane_showing[ av ]
-            if [ ps[ 2 ] == 'console' ]
-                con_flip[ (lq >= 0) ? lq : active_pane ]
-            el
-                if [ ps[ 2 ] == 'continue' ] av.paused = false
-                own : path av_code[ av ]
-                instance_action[ ed, av, ps[ 2 ] ]
-                # stopped: its code in the window, not an empty edit
-                if [ ps[ 2 ] == 'stop' && own && lq >= 0 ]
-                    bind_pane[ own, lq ]
-                # a program going on: its window back in view
-                if [ ps[ 2 ] == 'continue' && av.prog_debug ]
-                    show_instance[ av.iid,
-                        (lq >= 0) ? lq : active_pane ]
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    # a folder of the navigator's path: browse there
-    if [ ev.target inherits BarCrumb ]
-        crumb_press[ cast BarCrumb [ ev.target ] ]
-        ev.no_default = true
-        return
-    # the take's file: opened here, in the active pane
-    if [ ev.target.id == 'rec_saved' && rec_path ]
-        drawer_shut[]
-        open_in_pane[ path '{rec_path}', active_pane ]
-        ev.no_default = true
-        return
-    if [ ev.target.id == 'dev_connect' ]
-        device_connect[]
-        ev.no_default = true
-        return
-    if [ ev.target.id == 'bar_find_btn' ]
-        bar_find_toggle[]
-        ev.no_default = true
-        return
-    # a press in the search field gives it the keys again
     if [ ev.target.id == 'bar_find' ]
         ev.target.set_focus[]
         return
-    if [ ev.target.id == 'dev_add' ]
-        device_add[]
-        ev.no_default = true
-        return
-    if [ ev.target.id && (ev.target.id == 'dev_restart'
-         || ev.target.id == 'dev_off' || ev.target.id == 'dev_orbiter'
-         || ev.target.id == 'dev_log' || ev.target.id == 'dev_remove') ]
-        device_press[ ev.target.id ]
-        ev.no_default = true
-        return
-    if [ ev.target.id && ev.target.id.starts_with[ 'svc_' ] ]
-        service_toggle[ ev.target.id.mid[ 4,
-            ev.target.id.count - 4 ] ]
-        ev.no_default = true
-        return
-    if [ ev.target.id == 'rec_toggle' ]
-        rec_toggle[]
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    # a drawer's menu tab: its rows
-    if [ ev.target.id && ev.target.id.starts_with[ 'ctab_' ] ]
-        menu_top = i32[ ev.target.id.mid[ 5,
-            ev.target.id.count - 5 ].integer_value[] ]
-        menu_page = ''
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    # a setting's chip in a system menu panel: its choices under
-    # it; again, away. a choice: taken
-    if [ ev.target.id && ev.target.id.starts_with[ 'xchip_' ] ]
-        nm : ev.target.id.mid[ 6, ev.target.id.count - 6 ]
-        # a zone or a font: an anonymous menu, not chips under it
-        if [ nm == 'time zone' ]
-            set_open = ''
-            zone_popup[]
-            ev.no_default = true
-            return
-        if [ nm == 'fixed width' || nm == 'tool font' ]
-            set_open = ''
-            font_popup[ nm ]
-            ev.no_default = true
-            return
-        set_open = (set_open == nm) ? '' : nm
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    if [ ev.target.id && ev.target.id.starts_with[ 'xopt_' ]
-         && set_open.count > 0 ]
-        pre : 'xopt_{set_open}_'
-        if [ ev.target.id.starts_with[ pre ] ]
-            k : i32 [ ev.target.id.mid[ pre.count,
-                ev.target.id.count - pre.count ].integer_value[] ]
-            for [ p8: Prop ] in setting_props[ sys_view ]
-                if [ p8.ident == set_open && p8.stops
-                     && k >= 0 && k < p8.stops.count ]
-                    setting_set[ p8.ident, p8.stops[ k ] ]
-            set_open = ''
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    # the scene's settings button: their drawer out, again away
-    if [ ev.target.id == 'schip_menu' ]
-        scene_menu[]
-        ev.no_default = true
-        return
-    # the task bar: a window's button, a system cell
-    if [ ev.target.id.starts_with[ 'ti_' ]
-         && ev.target inherits TaskWin ]
-        ti : TaskWin cast TaskWin [ ev.target ]
-        # a pin: held, a click at the release or carried to a place
-        if [ ti.pin && ti.pin.count > 0 && ux ]
-            task_held  = ti.pin
-            task_moved = false
-            tab_x0     = ux.mouse.x
-            ux.set_capture[ a ]
-        el task_icon_press[ ti ]
-        ev.no_default = true
-        return
-    if [ ev.target.id.starts_with[ 'tw_' ] ]
-        task_win_press[ ev.target.id.mid[ 3,
-            ev.target.id.count - 3 ].integer_value[] ]
-        ev.no_default = true
-        return
-    if [ ev.target.id.starts_with[ 'tc_' ] ]
-        task_cell_press[ ev.target.id.mid[ 3, ev.target.id.count - 3 ] ]
-        ev.no_default = true
-        return
-    if [ sys_pick[ ev.target.id ] ]
-        ev.no_default = true
-        return
-    if [ ev.target.id == 'sys_wifi' ]
-        # the lit mark folds the panel; else it opens on Wi-Fi
-        inst_hidden = side_tab == 'wifi' && !inst_hidden
-        side_tab    = 'wifi'
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    # a tray app's tile: as a click on its icon (left: its own
-    # action; else its menu)
-    if [ ev.target.id && ev.target.id.starts_with[ 'tray_tile_' ] ]
-        tix : i32 [ ev.target.id.mid[ 10,
-            ev.target.id.count - 10 ].integer_value[] ]
-        trt : Tray tray_shared[]
-        if [ tix >= 0 && tix < trt.items.count ]
-            tit : TrayItem trt.items[ tix ]
-            if [ !tit.menu_only && ev.mouse.button == 0 ]
-                trt.activate[ tit ]
-                drawer_shut[]
-            el
-                trt.chosen = tit.service
-                tit.dirty  = true
-                drawer_toggle[ 'tray', false ]
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    if [ ev.target.id == 'bar_url' ]
-        # typing: the field places its caret
-        if [ bar_typing ] return
-        # else the bar's drag: pulled, the window; a click, typing
-        ug : cast BarGrab [ find_el[ a, 'bar_grab' ] ]
-        if [ ug ] ug.on_press[ ev ]
-        el bar_type_start[]
-        ev.no_default = true
-        return
-    # the page's module, on its address, in a pane of its own
-    if [ ev.target.id == 'bar_page' ]
-        ed8 : Editor pane_at[ active_pane ]
-        rv8 : AppView (ed8) ? ed8.win_av[] : null
-        pm8 : string (ed8 && rv8) ? ed8.page_module[ rv8.app_address ]
-            : ''
-        if [ pm8.count > 0 ]
-            hp : i32 pane_new[]
-            save_session[]
-            page_pane = hp
-            page_mod  = pm8
-            page_url  = rv8.app_address
-            force_update[]
-        ev.no_default = true
-        return
-    # another pane's title or load: that pane first
-    if [ ev.target.id.starts_with[ 'bar_name' ]
-         || ev.target.id.starts_with[ 'bar_load' ] ]
-        # 'bar_name' is the active pane's, 'bar_name_1' pane 1's
-        if [ ev.target.id.count > 9 ]
-            pq : i32 [ ev.target.id.mid[ 9,
-                ev.target.id.count - 9 ].integer_value[] ]
-            if [ pq >= 0 && pq < editor_slots.count ]
-                active_pane = pq
-        # the name is the window's title: its press is the bar's
-        # drag (pulled free, split, or a click selects); the load
-        # mark beside it picks what the app loads
-        bg : cast BarGrab [ find_el[ a, 'bar_grab' ] ]
-        if [ ev.target.id.starts_with[ 'bar_name' ] && bg ]
-            bg.on_press[ ev ]
-            return
-        if [ pane_loads[ active_pane ] ] bar_title_press[]
-        ev.no_default = true
-        return
-    # the bar's own ground (no menu or button there): nothing
-    if [ ev.target.id == 'system' ]
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    # the bar's right end (a phone's signal): the main
-    # menu
-    if [ ev.target.id == 'bar_title' || ev.target.id == 'bar_signal' ]
-        # lit while the main menu shows: a press shuts it all
-        if [ sys_up[] ]
-            sys_under = false
-            menu_kind = 'system'
-            drawer_shut[]
-        el drawer_toggle[ 'system', false ]
-        ev.no_default = true
-        return
-    # an app's outline toggle (the bar's, or a window's strip's)
-    oi : i32 [ ev.target.id.index_of[ 'poutline_' ] ]
-    if [ oi >= 0 ]
-        op : i32 [ ev.target.id.mid[ oi + 9,
-            ev.target.id.count - oi - 9 ].integer_value[] ]
-        oe : Editor pane_at[ op ]
-        oav : AppView pane_av[ op ]
-        if [ oav && oav.slot >= 0 ]
-            host_post2[ oav.slot, 1, i32[ HM.panel ], 1, 0, 0 ]
-        ev.no_default = true
-        return
-    # an app's panel toggle: the app opens or closes its panel
-    if [ ev.target.id.starts_with[ 'ppanel_' ] ]
-        pp : i32 [ ev.target.id.mid[ 7,
-            ev.target.id.count - 7 ].integer_value[] ]
-        pe : Editor pane_at[ pp ]
-        pav : AppView pane_av[ pp ]
-        if [ pav && pav.slot >= 0 ]
-            host_post2[ pav.slot, 1, i32[ HM.panel ], 0, 0, 0 ]
-        ev.no_default = true
-        return
-    # a tab's close: that pane closes
-    # minimize: the pane goes, its app runs on (the menu's Hide)
-    # the close and minimize boxes act at their release (CloseBox)
-    if [ ev.target inherits CloseBox ]
+    if [ ev.target.id == 'bar_url' && bar_typing ] return
+    if [ run_press[ ev, ev.target.id ]
+         || bar_press[ ev, ev.target.id ] ]
         ev.no_default = true
         return
     # a press anywhere else ends typing in the bar's title
@@ -1088,21 +767,6 @@ func orbiter.on_press [ ev: Event ]
             tr.chosen = ti.service
             ti.dirty  = true
             drawer_toggle[ 'tray', same ]
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    if [ ev.target.id == 'side_toggle' ]
-        inst_hidden = !inst_hidden
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    # the navigator's two views
-    # the console's toolbar
-    if [ ev.target.id == 'con_asm' ]
-        con_asm = !con_asm
-        asm_sync[]
-        d : dbg active_debugger[]
-        if [ d ] d.show[]
         if [ ux ] ux.restyle = true
         ev.no_default = true
         return
@@ -1159,16 +823,9 @@ func orbiter.on_press [ ev: Event ]
         theme_set[ '{tr_.label}' ]
         ev.no_default = true
         return
-    # the desktop's toggle: its apps, shown or hidden
-    if [ ev.target.id == 'desk_toggle' ]
-        desk_bare = !desk_bare
-        save_session[]
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
-    # the desktop's bar: its widgets, shown or hidden
-    if [ ev.target.id == 'desk_side' ]
-        desk_hide = !desk_hide
+    if [ ev.target.id == 'desk_toggle' || ev.target.id == 'desk_side' ]
+        if [ ev.target.id == 'desk_toggle' ] desk_bare = !desk_bare
+        el desk_hide = !desk_hide
         save_session[]
         if [ ux ] ux.restyle = true
         ev.no_default = true
@@ -1186,16 +843,6 @@ func orbiter.on_press [ ev: Event ]
         force_update[]
         ev.no_default = true
         return
-    if [ ev.target.id == 'new_instance' ]
-        edn : Editor pane_of[ ev.target ]
-        inst_fresh = true
-        if [ edn ] ed_start[ edn, shift_down ]
-        if [ ev.target ] ev.target.ux.restyle = true
-        ev.no_default = true
-        return
-    # the agent view: a choice adds an instance, a title opens
-    # its console (again folds it), end ends it
-    # the desktop's tab: a new instance of that agent, shown
     if [ ev.target.id.starts_with[ 'ahome_end_' ] ]
         home_end[ ev.target.id.mid[ 10, ev.target.id.count - 10 ] ]
         if [ ux ] ux.restyle = true
@@ -1254,13 +901,6 @@ func orbiter.on_press [ ev: Event ]
         home_toggle[]
         ev.no_default = true
         return
-    # the label opens the side panel on the scene cards
-    if [ ev.target.id == 'scene_name' ]
-        side_tab    = 'scenes'
-        inst_hidden = false
-        if [ ux ] ux.restyle = true
-        ev.no_default = true
-        return
     if [ ev.target.id == 'remotes' ]
         nav.search_remotes = !nav.search_remotes
         ev.target.selected = nav.search_remotes
@@ -1278,72 +918,19 @@ func orbiter.on_press [ ev: Event ]
         if [ ev.target ] ev.target.ux.restyle = true
         ev.no_default = true
         return
-    if [ ev.target.id == 'ui_hide' ]
-        hide_ui = !hide_ui
-        force_update[]
-        if [ ev.target ] ev.target.ux.restyle = true
-        ev.no_default = true
-        return
-    log 'on_press: {ev.target.id} t={Au.epoch_millis[]}'
-    for [ i: i32 0, i < open_files.count, i += 1 ]
-        key : string 'tab_{i}'
-        if [ ev.target.id == key ]
-            rel_x    : f32 [ ev.mouse.pos.x - ev.target.bounds.x ]
-            in_right : bool [ rel_x > ev.target.bounds.w - 14.0 ]
-            active_panel = 'editor'
-            if [
-                (ev.key.shift || in_right)
-                && editor_slots.count > 1 ]
-                si : i32 [
-                    (active_pane + 1 < editor_slots.count)
-                    ? active_pane + 1 : 0 ]
-                editor_slots[si] = i
-                active_pane = si
-            el
-                editor_slots[active_pane] = i
-            set_active[ i ]
-            sync_tabs[]
-            return
-    
-
-
-
-
-    # [x] left of the title: leave the chosen view and any diff.
-    # a running app stops and lands on its source, never relaunches
-    
     if [ ev.target.id == 'back' ]
         exit_finder[]
         ev.no_default = true
         if [ ev.target ] ev.target.ux.restyle = true
         return
-    
-    
-    # an enum's segmented buttons: the press already set
-    # TButtons.selected. store NOW — a poll next frame loses it,
-    # because the re-render rebuilds the buttons with selected :=
-    # args before the poll reads it
-    if [
-        ev.target inherits TButtons && ev.target.parent
-        && ev.target.parent inherits LaunchPanel ]
-        lpb : LaunchPanel ev.target.parent
-        if [ lpb.scene ]
-            push_live[ lpb, null, ev.target ]
-            if [ ev.target ] ev.target.ux.restyle = true
-            return
-        edb : Editor pane_of[ ev.target ]
-        infb : bool [ info_ae && lpb.id == 'info_props' ]
-        fsb : file_state (infb) ? fstate[ info_src[] ]
-            : args_state_of[ edb ]
-        if [ fsb ]
-            fsb.args = lpb.compose[]
-            fsb.args.hold[]
-            bav : AppView edb.win_av[]
-            if [ !infb && bav ] bav.module_args = fsb.args
-            if [ !infb && edb.win_av[] && !edb.win_av[].ended ]
-                push_live[ lpb, edb.win_av[], ev.target ]
-            save_session[]
-        if [ ev.target ] ev.target.ux.restyle = true
+
+    # Save the selected segment before the next draw.
+    if [ ev.target inherits TButtons && ev.target.parent
+         && ev.target.parent inherits LaunchPanel ]
+        panel : LaunchPanel ev.target.parent
+        if [ panel.scene ] push_live[ panel, null, ev.target ]
+        el store_args[ ev.target, pane_of[ ev.target ] ]
+        ev.target.ux.restyle = true
         return
     if [ ev.target.id == 'lp_coverage' ]
         edc : Editor pane_of[ ev.target ]
@@ -1385,12 +972,11 @@ func orbiter.on_press [ ev: Event ]
         # an action: the running instance is asked to call it;
         # nothing to compose
         if [ ev.target inherits LaunchAction ]
-            aed : Editor pane_of[ ev.target ]
-            anm : string ev.target.id.mid[ 3, ev.target.id.count - 3 ]
-            if [
-                aed && aed.win_av[] && !aed.win_av[].ended
-                && !aed.win_av[].held ]
-                aed.win_av[].act[ anm, '' ]
+            ed : pane_of[ ev.target ]
+            av : (ed) ? ed.win_av[] : null
+            if [ av && !av.ended && !av.held ]
+                key : ev.target.id
+                av.act[ key.mid[ 3, key.count - 3 ], '' ]
             ev.no_default     = true
             ev.no_propagation = true
             return
@@ -1430,31 +1016,9 @@ func orbiter.on_press [ ev: Event ]
         if [ ev.target inherits Check ]
             ck : Check ev.target
             ck.selected = !ck.selected
-        args_field  = ev.target
-        args_editor = pane_of[ ev.target ]
-        args_sync   = true
+        queue_args[ ev.target ]
         ev.no_default = true
         return
-
-    # back to the source of the app this band is running
-    if [ ev.target.id == 'gotosrc' ]
-        ed6 : Editor pane_of[ ev.target ]
-        if [ ed6 ]
-            bs6 : path ed_band_src[ ed6 ]
-            if [ bs6 ] open_in_pane[ bs6, ed6.pane_index ]
-        ev.no_default = true
-        if [ ev.target ] ev.target.ux.restyle = true
-        return
-
-    if [ ev.target.id == 'title_close' ]
-        exit_finder[]
-        findbar_open = false
-        ev.no_default = true
-        if [ ev.target ] ev.target.ux.restyle = true
-        force_update[]
-        return
-
-
     if [
         ev.target.id == 'finder_back'
         || ev.target.id == 'finder_fwd' ]
@@ -1485,13 +1049,10 @@ func orbiter.on_press [ ev: Event ]
         close_box[ ev.target ]
         ev.no_default = true
         return
-    if [ ev.target.id == 'find_replace' ]
-        replace_on = !replace_on
-        ev.no_default = true
-        force_update[]
-        return
-    if [ ev.target.id == 'rep_one' || ev.target.id == 'rep_all' ]
-        if [ ev.target.id == 'rep_one' ] replace_one[]
+    if [ ev.target.id == 'find_replace' || ev.target.id == 'rep_one'
+         || ev.target.id == 'rep_all' ]
+        if [ ev.target.id == 'find_replace' ] replace_on = !replace_on
+        el [ ev.target.id == 'rep_one' ] replace_one[]
         el replace_every[]
         ev.no_default = true
         force_update[]
@@ -1507,15 +1068,6 @@ func orbiter.on_press [ ev: Event ]
         if [ !findbar_open ] find_showing = false
         if [ ev.target ] ev.target.ux.restyle = true
         return
-    
-    if [ ev.target.id == 'close_find' ]
-        findbar_open = false
-        find_showing = false
-        if [ ev.target ] ev.target.ux.restyle = true
-        ev.no_default = true
-        force_update[]
-        return
-    
     if [ ev.target.id == 'replace' ]
         ev.target.sel_col    = ev.target.edit->count
         ev.target.anchor_col = ev.target.sel_col
@@ -1554,43 +1106,17 @@ func orbiter.on_press [ ev: Event ]
         if [ fn ] feed_agent[ fn + ' ' ]
         if [ ev.target ] ev.target.ux.restyle = true
         return
-    tid : string ev.target.id
-    if [ ev.target.id == 'config' ]
-        rel_x    : f32 [ ev.mouse.pos.x - ev.target.bounds.x ]
-        in_right : bool [ rel_x > ev.target.bounds.w - 14.0 ]
-        if [ ev.key.shift || in_right ]
-            config_side = (config_side == 1) ? 0 : 1
-        el
-            active_panel = 'config'
-        sync_tabs[]
-        return
     if [ ev.target inherits Option ]
-        oid : string ev.target.id
-        if [ oid == 'system' ]
-            active_target = 'system'
-            nav.nav_root = path '{startup_path}'
+        key : ev.target.id
+        project : (projects && key) ? projects[ key ] : null
+        if [ project ]
+            active_target = key
+            nav.nav_root = project.root
             nav.reroot_index[]
             rekeep_listing[]
-            sync_active[]
             save_session[]
             ev.no_default = true
-        el
-            matched : bool false
-            for [ i: i32 0, i < target_names.count, i += 1 ]
-                if [ target_names[i] == oid ]
-                    active_target = oid
-                    nav.nav_root      = target_roots[i]
-                    matched       = true
-            if [ !matched ]
-                active_panel = oid
-            if [ matched ]
-                nav.reroot_index[]
-                rekeep_listing[]
-                sync_active[]
-                save_session[]
-                ev.no_default = true
-        if [ ev.target ] ev.target.ux.restyle = true
-        return
+        ev.target.ux.restyle = true
 
 # only the first dropped file opens — one tab, not one per file
 func orbiter.on_drop [ ev: Event ]
@@ -1635,28 +1161,14 @@ func orbiter.on_char [ ev: Event ]
         if [ ux ] ux.restyle = true
         return
     if [ !ev.target ] return
-    # the find/replace/pattern rows: the editable layer owns the
-    # text, and findbar_sync copies the field's edit before a search
-    if [
-        ev.target.id == 'find' || ev.target.id == 'replace'
-        || ev.target.id == 'pattern' ]
-        if [ ev.key.text && ev.key.text.count > 0 ]
+    if [ ev.key.text && ev.key.text.count > 0 ]
+        key : ev.target.id
+        launch : key && key.starts_with[ 'lp_' ]
+        if [ launch ] queue_args[ ev.target ]
+        if [ launch || key == 'find' || key == 'replace'
+             || key == 'pattern' ]
             ev.target.pristine = false
-            uxw : Window ev.target.ux
-            if [ uxw ] uxw.will_animate = true
-    # run args are per source file, kept in the session state
-    if [ ev.target.id && ev.target.id.starts_with[ 'lp_' ] ]
-        # the editable layer edits the text after this; the session
-        # copies the field's edit next frame (args_sync)
-        if [ ev.key.text && ev.key.text.count > 0 ]
-            args_field  = ev.target
-            args_editor = pane_of[ ev.target ]
-            args_sync   = true
-            ev.target.pristine = false
-            uxw : Window ev.target.ux
-            if [ uxw ] uxw.will_animate = true
-    # a URL being typed: the field's own edit takes it
-    if [ ev.target.id == 'title' && url_entry_on ] return
+            if [ ev.target.ux ] ev.target.ux.will_animate = true
     # typing into an editor's title: it finds in the file
     if [ ev.target.id == 'title' && title_finds[]
          && ev.key.text && ev.key.text.count > 0 ]
@@ -1692,11 +1204,12 @@ func orbiter.on_key [ ev: Event ]
         ev.no_default = true
         return
     # the shown app's own keyboard is up: its keys are that app's
-    pv : AppView pad_view[]
-    if [ pv ]
-        pv.on_key*[ ev ]
-        ev.no_default = true
-        return
+    if [ use_mobile && ux && !ux.app_keys_hidden ]
+        pv : pad_view[]
+        if [ pv ]
+            pv.on_key*[ ev ]
+            ev.no_default = true
+            return
     # ctrl / cmd + shift + K: the keyboard up or away, as the bar's
     # button
     if [ ev.key.unicode == 75 && ev.key.shift
@@ -1971,9 +1484,7 @@ func orbiter.on_key [ ev: Event ]
         # layer's; the session copies the field's edit next frame
         # (args_sync)
         if [ !ev.key.state ] return
-        args_field  = ev.target
-        args_editor = pane_of[ ev.target ]
-        args_sync   = true
+        queue_args[ ev.target ]
         ev.target.pristine = false
         if [ ev.target.ux ] ev.target.ux.will_animate = true
         return
@@ -2026,39 +1537,6 @@ func orbiter.on_key [ ev: Event ]
         uxw : Window ev.target.ux
         if [ uxw ] uxw.will_animate = true
 
-    # the title's argument: enter sends it live, escape drops it
-    if [ ev.target.id == 'arg_edit' && ev.key.state ]
-        ka : i32 [ i32 ev.key.unicode ]
-        if [ ka == 257 || ka == 256 ]
-            ea : Editor pane_of[ ev.target ]
-            ra : AppView (ea) ? ea.win_av[] : null
-            pa_ : Prop (ra && ra.app_mod) ? live_default[
-                ra.app_mod ] : null
-            if [ ka == 257 && pa_ && !ra.ended ]
-                ra.arg_text = (ev.target.edit) ? ev.target.edit : ''
-                ra.set_live[ pa_.ident, ra.arg_text ]
-            ev.target.edit = ''
-            if [ ux ] ux.release_focus[ ev.target ]
-            force_update[]
-            ev.no_default = true
-            return
-
-    # finder title: backspace trims, enter opens the typed file
-    # a URL typed in the pane's bar: the field edits; Enter takes it,
-    # Esc leaves it
-    if [ ev.target.id == 'title' && ev.key.state && url_entry_on ]
-        ku : i32 [ i32 ev.key.unicode ]
-        if [ ku == 257 ]
-            bar_text = (ev.target.edit) ? ev.target.edit : ''
-            url_entry_end[ ev.target ]
-            bar_title_apply[]
-            ev.no_default = true
-        el [ ku == 256 ]
-            url_entry_end[ ev.target ]
-            ev.no_default = true
-        return
-    # the replace row's text: Enter replaces this match, Esc ends
-    # the finding
     if [ ev.target.id == 'rep_text' && ev.key.state ]
         kr : i32 [ i32 ev.key.unicode ]
         if [ kr == 257 ]

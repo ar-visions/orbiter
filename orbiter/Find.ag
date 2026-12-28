@@ -147,54 +147,58 @@ func orbiter.find_done []
         nav.find_hits.push[
             FindHit [ is_header: true, text: '', file: null ] ]
     el
-        # the counter row goes: the results stand on their own
-        nv_ : vec FindHit []
-        for [ i: i32 1, i < nav.find_hits.count, i += 1 ]
-            nv_.push[ nav.find_hits[i] ]
-        nav.find_hits = nv_
+        nav.find_hits.remove[ 0 ]
     find_head = null
     find_showing = true
-    sp : string search_pane[]
+    ed : search_editor[ -1 ]
+    if [ ed ]
+        ed.sel_line = -1
+        ed.anchor_line = -1
+
+func orbiter.search_editor [ fallback: i32 ] -> Editor
+    sp : search_pane[]
     for [ i: i32 0, i < editor_slots.count, i += 1 ]
-        e : Editor pane_at[ i ]
-        if [ e && sp == 'pane{i}' ]
-            e.sel_line    = -1
-            e.anchor_line = -1
+        if [ sp != 'pane{i}' ] continue
+        ed : pane_at[ i ]
+        if [ ed ] return ed
+        break
+    return (fallback >= 0) ? pane_at[ fallback ] : null
 
-func orbiter.replace_in_pane [ q: string,
-                       r: string ]                                                               
-    sp : string search_pane[]                                                                               
-    ed : Editor null                                                                                        
-    for [ i: i32 0, i < editor_slots.count,
-          i += 1 ]                                                        
-        e : Editor pane_at[
-            i ]                                                                             
-        if [ e && sp == 'pane{i}' ]
-            ed = e
-    if [ !ed ]
-        ed = pane_at[ active_pane ]
-    if [ !ed ]
-        return
-    n   : i32 [
-        ed.line_count[] ]                                                                           
-    cnt : i32 [
-        0 ]                                                                                         
-    for [ li: i32 0, li < n,
-          li += 1 ]                                                                      
-        ln : string ed.line_get[ li ]                                                                       
-        if [ !ln || ln.index_of[ q ] < 0 ]
-            continue
-        ed.ed_set[ li,
-                   str_replace_all[ ln, q,
-                                    r ] ]                                                        
-        cnt += 1                                                                                            
-    log 'REPLACE in-file: {cnt} lines'                                                                     
-    ed.pristine = false                                                                                     
-    if [ ux ]
-        ux.will_animate = true
-                                                                                                            #
+# Replace only the results still on screen.
+func orbiter.run_replace []
+    q : findbar_text
+    if [ !q || !q.count ] return
+    r : (replace_text) ? replace_text : ''
+    if [ find_in_file[] ] replace_in_pane[ q, r ]
+    el replace_in_hits[ q, r ]
 
-# walks the surviving hits only: struck-out rows never come back
+func orbiter.str_replace_all [ s: string, find: string,
+                               rep: string ] -> string
+    if [ !find || !find.count ] return s
+    out : ''
+    rest : s
+    while [ rest && rest.count ]
+        at : rest.index_of[ find ]
+        if [ at < 0 ] return out + rest
+        out = out + rest.mid[ 0, at ] + rep
+        start : at + find.count
+        rest = rest.mid[ start, rest.count - start ]
+    return out
+
+func orbiter.replace_in_pane [ q: string, r: string ]
+    ed : search_editor[ active_pane ]
+    if [ !ed ] return
+    n : ed.line_count[]
+    cnt : i32 [ 0 ]
+    for [ i: i32 0, i < n, i += 1 ]
+        ln : ed.line_get[ i ]
+        if [ !ln || ln.index_of[ q ] < 0 ] continue
+        ed.ed_set[ i, str_replace_all[ ln, q, r ] ]
+        cnt += 1
+    log 'REPLACE in-file: {cnt} lines'
+    ed.pristine = false
+    if [ ux ] ux.will_animate = true
+
 func orbiter.replace_in_hits [ q: string, r: string ]
     if [ !nav.find_hits || nav.find_hits.count == 0 ] return
     seen  : vec string []
@@ -204,65 +208,40 @@ func orbiter.replace_in_hits [ q: string, r: string ]
     for [ i: i32 0, i < nav.find_hits.count, i += 1 ]
         h : FindHit nav.find_hits[i]
         if [ !h || h.is_header || !h.file ] continue
-        key : string '{h.file}'
-        dup : bool [ false ]
-        for [ s: string ] in seen
-            if [ s == key ] dup = true
-        if [ dup ] continue
+        key : '{h.file}'
+        if [ seen.contains[ key ] ] continue
         seen.push[ key ]
         ftext : string [ h.file.load[ typeid[string], null ] ]
         if [ !ftext ] continue
         parts : ftext.split["\n"]
-        hitn  : i32 [ 0 ]
+        changed : vec FindHit []
         for [ j: i32 i, j < nav.find_hits.count, j += 1 ]
             g : FindHit nav.find_hits[j]
             if [ !g || g.is_header || !g.file ] continue
-            gk  : string '{g.file}'
-            if [ gk != key ] continue
-            idx : i32 [
-                g.line
-                - 1 ]                                                                        
-            if [
-                idx < 0
-                || idx >= parts.count ]                                                            
-                skip += 1                                                                                   
-                continue                                                                                    
-            # the scanned line must still be the file's line
-            if [
-                parts[idx] != g.text ]                                                                     
-                skip += 1                                                                                   
-                continue                                                                                    
-            nl : str_replace_all[ parts[idx], q, r ]
-            parts[idx] = nl
-            g.text     = nl
-            hitn += 1                                                                                       
-        if [ hitn == 0 ]
+            if [ '{g.file}' != key ] continue
+            idx : g.line - 1
+            if [ idx < 0 || idx >= parts.count || parts[idx] != g.text ]
+                skip += 1
+                continue
+            parts[idx] = str_replace_all[ parts[idx], q, r ]
+            changed.push[ g ]
+        if [ changed.count == 0 ] continue
+        # Split drops the last empty field.
+        if [ ftext.ends_with[ "\n" ] ] parts.push[ '' ]
+        if [ !h.file.save[ parts.join[ "\n" ], null ] ]
+            log 'Could not save {key}'
             continue
-        out : string [
-            '' ]                                                                                 
-        for [ j: i32 0, j < parts.count,
-              j += 1 ]                                                           
-            if [ j > 0 ]
-                out = out + '\n'
-            out = out + parts[j]                                                                            
-        fp : path '{key}'                                                                                   
-        fp.save[ out, null ]
-        # our own writes are not staleness — keep curation intact
-        mt_ : fp.modified_time[]
-        if [ mt_ > find_scan_mt ]
-            find_scan_mt = mt_
-        files += 1                                                                                          
-        cnt   += hitn                                                                                       
-    log 'REPLACE: {cnt} lines in {files} files, {skip} stale skipped'                                      
-    if [ ux ] ux.will_animate = true 
+        for [ row: FindHit ] in changed
+            row.text = parts[ row.line - 1 ]
+        mt : h.file.modified_time[]
+        if [ mt > find_scan_mt ] find_scan_mt = mt
+        files += 1
+        cnt += changed.count
+    log 'REPLACE: {cnt} lines in {files} files, {skip} stale skipped'
+    if [ ux ] ux.will_animate = true
 
 func orbiter.next_match []
-    sp : string search_pane[]
-    ed : Editor null
-    for [ i: i32 0, i < editor_slots.count, i += 1 ]
-        e : Editor pane_at[ i ]
-        if [ e && sp == 'pane{i}' ] ed = e
-    if [ !ed ] ed = pane_at[ 0 ]
+    ed : search_editor[ 0 ]
     if [ !ed || !nav.find_hits || nav.find_hits.count == 0 ] return
     q  : string findbar_text
     qn : i32 [ q->count ]
@@ -293,12 +272,7 @@ func orbiter.next_match []
                 return
 
 func orbiter.find_file_next []
-    sp : string search_pane[]
-    ed : Editor null
-    for [ i: i32 0, i < editor_slots.count, i += 1 ]
-        e : Editor pane_at[ i ]
-        if [ e && sp == 'pane{i}' ] ed = e
-    if [ !ed ] ed = pane_at[ active_pane ]
+    ed : search_editor[ active_pane ]
     if [ !ed ] return
     q : string findbar_text
     qn : i32 [ q->count ]
@@ -394,14 +368,8 @@ func orbiter.scan_file_hits [ p: path, q: string ]
 func orbiter.search_pane [] -> string
     win : ux
     if [ !nav_showing && !find_showing ] nav_pane = null
-    if [ win && win.focus && win.focus.id == 'title' ]
-        for [ e: element* win.focus, e, e = e.parent ]
-            if [ e inherits EditorView ]
-                nav_pane = e.id
-                return e.id
-    # a focused nav surface owns the search — NEVER pane0 fallback,
-    # which flashed the surface onto the other pane for a frame
-    if [ win && win.focus && win.focus inherits CommitView ]
+    if [ win && win.focus && (win.focus.id == 'title'
+         || win.focus inherits CommitView) ]
         for [ e: element* win.focus, e, e = e.parent ]
             if [ e inherits EditorView ]
                 nav_pane = e.id
@@ -641,19 +609,8 @@ func orbiter.reveal_try [ pi: i32, key: string ] -> bool
 # the binaries a checkout carries: images, fonts, audio, video,
 # archives, objects, models, roms. never read, never indexed
 func orbiter.tok_binary [ p: path ] -> bool
-    e : string p.ext[]
-    if [ !e || e.count == 0 ] return false
-    for [ b: string ] in tok_skip
-        if [ e.compare[ b ] == 0 ] return true
-    return false
-
-# When the cache is full, search reads each new file.
-func orbiter.tok_most [] -> i64
-    return 48 * 1024 * 1024
-
-# a bloom's own objects and its key, beside its bits
-func orbiter.tok_each [] -> i64
-    return 640
+    ext : p.ext[]
+    return ext && ext.count > 0 && tok_skip.contains[ ext ]
 
 # every indexed text file hashed up front: a search — or the remotes
 # toggle — then reads no file at all. binaries and huge files are

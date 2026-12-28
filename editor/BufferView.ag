@@ -2,6 +2,14 @@ extend editor
 
 import <signal.h>
 
+# A final newline adds a blank line in the editor.
+func editor_lines [ text: string ] -> list string
+    rows : list string []
+    for [ part: string ] in text.split[ "\n" ]
+        rows.push[ part ]
+    if [ text.ends_with[ "\n" ] ] rows.push[ '' ]
+    return rows
+
 class FileBuf
     public lines : list string
     public mtime : i64 [ 0 ] # test
@@ -3044,6 +3052,9 @@ Control Editor
         if [ src ]
             sib : path '{src.directory[]}/{nm}.ag'
             if [ sib.exists[] ] return sib
+            root : src.directory[].parent_dir[]
+            peer : path '{root}/{nm}/{nm}.ag'
+            if [ peer.exists[] ] return peer
         fp : module_file_at[ nm ]
         if [ fp.exists[] ] return fp
         return null
@@ -4041,44 +4052,37 @@ Control Editor
             ftext : string [ target.load[ typeid[string], null ] ]
             if [ !ftext ] return
             parts : ftext.split["\n"]
-            for [ i: i32 0, i < hits.count, i += 1 ]
-                h : FindHit hits[i]
-                if [ h.is_header ]
-                    continue
-                if [ '{h.file}' != tkey ]
-                    continue
-                idx : i32 [ h.line - 1 ]
+            for [ h: FindHit ] in hits
+                if [ h.is_header || '{h.file}' != tkey ] continue
+                idx : h.line - 1
                 if [ idx >= 0 && idx < parts.count ] parts[idx] = h.text
-            out : string [ '' ]
-            for [ i: i32 0, i < parts.count, i += 1 ]
-                if [ i > 0 ] out = out + '\n'
-                out = out + parts[i]
-            tp : path '{target}'
-            tp.save[ out, null ]
+            if [ ftext.ends_with[ "\n" ] ] parts.push[ '' ]
+            if [ !target.save[ parts.join[ "\n" ], null ] ]
+                log 'Could not save {target}'
             return
-        if [ !src ] return
-        out   : string [ '' ]
+        if [ src ] save_as[ src ]
+
+    func save_as [ target: path ] -> bool
+        out : ''
         wrote : i32 [ 0 ]
         for [ i: i32 0, i < lines.count, i += 1 ]
-            # diff view: commit-only rows are not ours to save
-            if [ diff_commit && diff_kinds && i < diff_kinds.count && diff_kinds[i] == 1 ]
-                continue
+            # The comparison rows belong to the other file.
+            if [ diff_commit && diff_kinds && i < diff_kinds.count
+                 && diff_kinds[i] == 1 ] continue
             if [ wrote > 0 ] out = out + '\n'
             out = out + line_get[ i ]
             wrote += 1
-        sp : path '{src}'
-        sp.save[ out, null ]
-        # the changed-files scan runs on a project selection change
-        # only, never on a save (it is a full git pass over every
-        # selected repo) stamp the cache or our own save reads as an
-        # external change
-        fcm : map FileBuf [string] buffers[]
-        buf_ : FileBuf fcm[ '{src.absolute[]}' ]
-        if [ buf_ ]
-            buf_.mtime  = src.modified_time[]
-            buf_.sync_i = hist_i
-        # a new file's own buffer: saved now, nothing unsaved; its
-        # window's next new file starts empty
+        if [ !target.save[ out, null ] ]
+            log 'Could not save {target}'
+            return false
+        # Save As keeps the original buffer's history.
+        if [ src && '{src.absolute[]}' != '{target.absolute[]}' ]
+            return true
+        fcm : buffers[]
+        buf : fcm[ '{target.absolute[]}' ]
+        if [ buf ]
+            buf.mtime = target.modified_time[]
+            buf.sync_i = hist_i
         el [ cur_buf ]
             cur_buf.sync_i = hist_i
             nk : 'new:{pane_index}'
@@ -4086,6 +4090,7 @@ Control Editor
                 fresh_ : FileBuf [ lines: list string [] ]
                 fresh_.lines.push[ '' ]
                 fcm[ nk ] = fresh_
+        return true
 
     func file_ext [ p: path ] -> string
         fn  : string p.filename[]
@@ -4275,8 +4280,9 @@ Control Editor
         # any text file, when that handler is built
         orb : EditorHost host
         if [ !orb ] return null
-        so   : path orb.module_lib*[ 'silver-code' ]
-        return (so.exists[]) ? 'silver-code' : null
+        tag : orbiter_tag[ 'code' ]
+        so : orb.module_lib*[ tag ]
+        return (so.exists[]) ? tag : null
 
     # a named view that can render bytes, asked of the views themselves
     func binary_view_name [] -> string
@@ -4743,9 +4749,7 @@ Control Editor
         before_ : list string []
         for [ s: string ] in lines
             before_.push[ s ]
-        after_ : list string []
-        for [ p: string ] in text.split[ "\n" ]
-            after_.push[ p ]
+        after_ : editor_lines[ text ]
         g : EditAction []
         g.full_before = before_
         g.full_after  = after_
@@ -4783,10 +4787,7 @@ Control Editor
         before_ : list string []
         for [ s: string ] in lines
             before_.push[ s ]
-        after_ : list string []
-        parts : ftext.split["\n"]
-        for [ i: i32 0, i < parts.count, i += 1 ]
-            after_.push[ parts[i] ]
+        after_ : editor_lines[ ftext ]
         g : EditAction []
         g.full_before = before_
         g.full_after  = after_
@@ -5233,13 +5234,7 @@ Control Editor
             log 'load_text: no text for {key}'
             return
         log 'load_text: read {key} bytes={ftext.count}'
-        parts : ftext.split["\n"]
-        new_lines : list string []
-        for [ i: i32 0, i < parts.count, i += 1 ]
-            new_lines.push[ parts[i] ]
-        # split drops the piece after a trailing \n: that IS a line
-        if [ ftext.count > 0 && ftext[ ftext.count - 1 ] == 10 ]
-            new_lines.push[ '' ]
+        new_lines : editor_lines[ ftext ]
         if [ !buf ]
             buf = FileBuf []
             fcm[key] = buf

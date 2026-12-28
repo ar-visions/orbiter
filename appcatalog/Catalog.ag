@@ -29,7 +29,7 @@ func read_views [ tx: string, mod: string, asc: vec string,
     value : catalog_value[ tx, 'views:' ]
     for [ part: string ] in value.split[ "," ]
         nm : catalog_first[ part, false ]
-        if [ !nm.count ] continue
+        if [ !nm.count || mods.contains[ nm ] ] continue
         field : part.trim[]
         if [ field.ends_with[ "]" ] ]
             field = field.mid[ 0, field.count - 1 ].trim[]
@@ -43,8 +43,16 @@ func catalog_views [ entries: vec path, asc: vec string,
                      bin: vec string, mods: map string [string] ]
     if [ !entries ] return
     both : vec string []
+    # A deployed app can have exports without local source.
+    fallback : vec path []
     for [ e: path ] in entries
         if [ e.ext[] != 'agi' ] continue
+        tx : string e.load[ typeid[ string ], null ]
+        if [ !tx || tx.index_of[ 'views:' ] < 0 ] continue
+        if [ installed_source[ e.stem[] ] ]
+            read_views[ tx, e.stem[], asc, bin, both, mods ]
+        el fallback.push[ e ]
+    for [ e: path ] in fallback
         tx : string e.load[ typeid[ string ], null ]
         read_views[ tx, e.stem[], asc, bin, both, mods ]
     for [ nm: string ] in both
@@ -96,6 +104,10 @@ expect func t_view_order [] -> bool
     mods : map string [string] []
     read_views[ "views: ['text': ascii, 'all', 'bytes': binary]",
         'demo', asc, bin, both, mods ]
+    read_views[ "views: ['all': agnostic, 'text': ascii]",
+        'former', asc, bin, both, mods ]
+    if [ asc.count != 1 || both.count != 1 ] return false
+    if [ mods[ 'all' ] != 'demo' ] return false
     names : vec string [] [ 'app', 'store' ]
     move_name[ names, 'app', 'store#1', true ]
     if [ names.count != 2 || names[ 0 ] != 'app' ] return false

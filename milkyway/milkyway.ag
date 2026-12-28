@@ -141,13 +141,15 @@ Backdrop MilkyWay
             : 1.7778 ]
         # orbit steps become zoom: field of view narrows from far to low
         e_t    : f32 [ (vantage == OrbitView.low)  ? 45.0 :
-                       (vantage == OrbitView.high) ? 65.0 : 85.0 ]
+                       (vantage == OrbitView.high) ? 65.0 :
+                       (vantage == OrbitView.far) ? 85.0 : 106.0 ]
         if [ e_cur == 0.0 ] e_cur = e_t
         e_cur = filter_n[ e_cur, e_t, 0.08, ux.frame_factor ]
 
-        # angle steps pitch the gaze off the galactic plane
-        p_t    : f32 [ (angle == ViewAngle.flat)   ? 0.0 :
-            (angle == ViewAngle.angled) ? 0.35 : 0.80 ]
+        # Keep the galactic plane in view at every zoom.
+        offset : f32 [ (angle == ViewAngle.flat) ? 0.0 :
+                       (angle == ViewAngle.angled) ? 0.30 : 0.60 ]
+        p_t : f32 [ offset * tan[ radians[ e_cur * 0.5 ] ] ]
         p_cur  = filter_n[ p_cur, p_t, 0.08, ux.frame_factor ]
         ux.orbit_moving = abs[ e_cur - e_t ] > 0.02 || abs[
             p_cur - p_t ] > 0.001
@@ -175,5 +177,4 @@ Backdrop MilkyWay
 # the pictures for orbiter's scene picker; last, after the bakes
 export func milkyway_thumbs []
     names : vec string [] [ 'MilkyWay' ]
-    dir   : path '../{share_name}/thumbs'
-    scene_thumbs_for[ names, dir ]
+    scene_thumbs_for[ names, share_name ]

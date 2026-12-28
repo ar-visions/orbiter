@@ -26,10 +26,8 @@ import gltf
 import trinity
 # the hosting channel's functions link from devices
 import devices
-import silver
 import project
 import dbg
-import spectra
 import speech
 import code
 import avatar
@@ -94,13 +92,6 @@ import Platform
 import SystemBar
 import Login
 
-# the editor under a pane's split. 'text' is the editor/instruments
-# split, and the editor keeps key 'text' inside it
-# the editor down the 'text' chain: pane split, the editor|panel split,
-# the editor|band column, the editor
-# silver's install, wherever orbiter was started: silver-host runs
-# it in <install>/share/<app>; else the start folder's install
-# made once: the install does not move while orbiter runs
 install_at : path
 
 func install_root [] -> path
@@ -109,13 +100,21 @@ func install_root [] -> path
     install_at = (i) ? i : path '{path.path_startup[]}/install'
     return install_at
 
-func editor_under [ spl: element ] -> Editor 
+func project_browser [ src: path ] -> bool
+    if [ !src || src.stem[] != 'navigator' ] return false
+    file : path '{orbiter_root[]}/navigator/navigator.ag'
+    return inst_key[ src ] == inst_key[ file ]
+
+func pane_body [ spl: element ] -> element
     te : element [ spl ]
-    for [ d: i32 0, d < 6, d += 1 ]
-        if [ !te || !te.elements ] return null
+    while [ te && (te inherits Splitter || te inherits PaneTop) ]
+        if [ !te.elements ] return null
         te = te.elements[ 'text' ]
-        if [ te && te inherits Editor ] return Editor te
-    return null
+    return te
+
+func editor_under [ spl: element ] -> Editor
+    te : element pane_body[ spl ]
+    return (te && te inherits Editor) ? Editor te : null
  
 # an element's ground: the backdrop's blur, as the app cards
 element orbiter : trinity # implements compiler
@@ -207,6 +206,7 @@ element orbiter : trinity # implements compiler
     # orbiters hold here ('provider socket ms'); when each was seen
     intern sense_of : map string [ string ]
     intern sense_where : map string [ string ]
+    intern sense_peers : map string [ string ]
     intern sense_at : i64
     intern sense_lent : i64
     intern sense_dial : i64
@@ -231,13 +231,6 @@ element orbiter : trinity # implements compiler
     # per-source-file state, keyed by path; this session only
     public file_states   : map file_state [string]
     public log           : string
-    intern tee_started   : bool
-    intern cap_fd        : i32 [ -1 ]
-    intern log_fd        : i32 [ -1 ]
-    intern avg_fps       : f32
-    intern target_names  : vec string
-    intern target_roots  : vec path
-    intern target_srcs   : vec path
     public projects      : map Project [string]
     public consoles      : map ConsoleInstance [string]
     intern ed_sessions   : map ConsoleSession [string]
@@ -299,7 +292,6 @@ element orbiter : trinity # implements compiler
     mutable carry_landed  : bool
     # when the flame lit: the apply waits for it to burn
     mutable swap_at       : i64
-    intern cell_dumped    : bool
     # last frost stage synced to shader
     intern frost_pushed  : i32 [ -1 ]
     # mic capture running / final transcription winding down
@@ -424,7 +416,6 @@ element orbiter : trinity # implements compiler
     intern console_w_save   : i32
     intern [ StatePersist ] band_h           : i32
     intern band_h_save      : i32
-    public show_instruments : bool
     # the side panel folded to its strip; kept across launches
     public [ StatePersist ] inst_hidden : bool
     # the navigator's entries as icons over their names, not rows
@@ -432,17 +423,11 @@ element orbiter : trinity # implements compiler
     # the side panel's width before it folded, and the fold last set
     mutable side_saved      : f32
     mutable side_closed     : bool
-    # the variables panel — the other tab of the stack menu
-    public show_variables : bool
     # summon-only: never saved, never active at startup
     intern show_orbiter     : bool
     intern listen_file      : path
     # the window as it was when a recording began, sent with its take
     intern listen_shot      : string
-    public active_idx       : i32
-    public config_side      : i32
-    public active_panel  : string
-    # commit hash the stacked diff view presents
     public [ StatePersist ] active_target : string
     # the exchange's last agent and model: a new one opens on them
     public [ StatePersist ] agent_last    : string
@@ -465,9 +450,6 @@ element orbiter : trinity # implements compiler
     # the list or grid last sent (-1 none yet)
     intern nav_sent_grid : i32 [ -1 ]
     intern nav_sent_iid  : i32 [ -1 ]
-    public show_avatar : bool [ true ]
-    public avatar_expanded : bool
-    public avatar_enabled : bool
     public findbar_open  : bool
     public findbar_pane  : string
     # the pane the navigator opened in: a menu's focus keeps it there
@@ -536,10 +518,6 @@ element orbiter : trinity # implements compiler
     # still carries show_hits, so list_focused would revive the list
     # forever
     intern finder_off    : bool
-    # app bar volume, pushed to the running app when it moves
-    public app_volume : f32 [ 0.5 ]
-    # mute holds the slider where it is and sends the app a zero
-    public app_muted     : bool
     # the bottom bar's sound: the selected task's app, or with none
     # selected the machine's level, and its mute
     public master_vol    : f32 [ 1.0 ]
@@ -547,11 +525,6 @@ element orbiter : trinity # implements compiler
     intern mic_read_ms   : i64
     public master_mute   : bool
     intern master_read_ms : i64
-    # the sound playing now, as levels per band (0..1), low to high:
-    # the active app's, or every app's (the bar's mode)
-    intern vol_bands     : vec f32
-    intern vol_scope     : vec f32
-    intern app_vol_sent  : f32 [ -1.0 ]
     # the bar's breadcrumb: each piece's folder, by its number
     # its drawer: the folder pressed, where it opens, its folders
     intern crumb_dir     : string
@@ -634,7 +607,6 @@ element orbiter : trinity # implements compiler
     intern was_search_pane : string
     intern tok_lock      : mutex
     intern tok_skip      : vec string
-    public compile_log   : list string
     intern err_file      : path
     intern err_line      : i32
     intern err_msg       : string
@@ -764,9 +736,6 @@ element orbiter : trinity # implements compiler
     mutable title_find_on  : bool
     # ctrl+f's replace row, over the find line
     mutable replace_on     : bool
-    # a running app's URL typed in the pane's bar (the bar's title
-    # press, for a typed argument)
-    public  url_entry_on   : bool
     # where a find typed in the title began: each key searches from
     # there again
     mutable find_from_line : i32
@@ -811,10 +780,6 @@ element orbiter : trinity # implements compiler
     public browse_dir_size : i32 [ 16 ]
     public [ StatePersist ] breakpoints   : map string[string]
     public code_font_size : i32 [ 19 ]
-    # append LAST: member order sets AF bit indices
-    public show_instr_col : bool
-    # launch panel over the console
-    public show_launch    : bool
     mutable shift_down    : bool
     mutable cmd_down      : bool
     # recording from a shift-click on orbiter's button: a click on it
@@ -976,9 +941,7 @@ element orbiter : trinity # implements compiler
     intern stack_pop_new  : bool
     intern stack_pop_x    : f32
     intern stack_pop_y    : f32
-    # the console's +: which agent and model, a popup where pressed
-    intern agent_pop      : vec string
-    intern agent_pop_new  : bool
+    intern agent_pop      : bool
     intern agent_pop_x    : f32
     intern agent_pop_y    : f32
     # a session tab's own menu (a right press on it): which session
@@ -1110,7 +1073,6 @@ element orbiter : trinity # implements compiler
     intern build_due     : bool
     # each module's import count, read from its source once
     intern import_counts : map i32 [string]
-    intern build_pid     : map i64 [string]
     intern inst_ms       : i64
     # cards whose host line was pressed, until its window maps: the
     # entry's name, the line's last word (the app), the press's ms
@@ -1129,8 +1091,6 @@ element orbiter : trinity # implements compiler
     intern svc_state     : vec i32
     intern svc_busy      : vec bool
     intern svc_poll_ms   : i64
-    # the system bar's height, and whether this is orbiter-os
-    intern system_h      : f32 [ 30.0 ]
     intern system_known  : bool
     intern system_os     : bool
     # the incoming call last shown (the phone opens once a call)
@@ -1203,7 +1163,7 @@ element orbiter : trinity # implements compiler
     public [ StatePersist ] scene_props   : map string [string]
     intern frost_dbg8    : i32 [ -9 ]
 
-    func init [] 
+    func init []
 
     func ensure_user_config []
  
@@ -1211,32 +1171,18 @@ element orbiter : trinity # implements compiler
 
     func resolve_local [ p: path ] -> path
 
-    func cache_dir [] -> path
-
     func fstate [ p: path ] -> file_state
 
     func file_args [ p: path ] -> string
 
     func save_session []
-
     func restore_session []
-
     func load_settings []
-
-    func sync_targets []
-
-    func check_stale []
-
-    func compile_fn [ w: Au ] 
-
-    func compile [ mod: string ]
 
     func module_building [ f: path ] -> bool
 
     func cov_file [] -> path
-
     func cov_poll []
-
     func cov_apply [ ed: Editor, src: string ]
 
     func syntax_tick []
@@ -1252,9 +1198,7 @@ element orbiter : trinity # implements compiler
     func go_home [ pi: i32 ]
 
     func power_key [ ev: Event ] -> bool
-
     func screen_set [ on: bool ]
-
     func power_tick [ w: Window ]
 
     func pane_drop_file [ pi: i32 ]
@@ -1262,10 +1206,8 @@ element orbiter : trinity # implements compiler
     func console_icon [ nm: string ] -> string
 
     func agent_sid [] -> string
-
-    func last_editor_pane [] -> i32
-
     func agent_pane [] -> i32
+        return (agent_open) ? editor_slots.count : -1
 
     func ensure_console [ sid: string ] -> ConsoleSession
 
@@ -1289,16 +1231,15 @@ element orbiter : trinity # implements compiler
     # freed. it is settled only while the exchange is a conversation
     mutable agent_av      : AgentAvatar
     public func agent_avatar [] -> element
-
-    public func dictates [] -> bool
-
+    # Orbiter handles its own dictation.
+    public func dictates [] -> bool [ true ]
     public func dictate_to [ slot: i32, s: i32 ]
 
     public func on_host [ mt: i32, wp: i32, lp: i32, xp: i32 ]
 
     public func toggle_listen [ src: path ]
 
-    public func listening [] -> bool
+    public func listening [] -> bool [ orbit_cap_on ]
 
     # DIAG: SILVER_DICT_FILE drives one take from that wav: the mic goes
     # on once the window is up, and off when the feed runs out
@@ -1314,33 +1255,26 @@ element orbiter : trinity # implements compiler
     func snap_window [ w: Window ] -> string
 
     func run_node [ name: string ] -> none
-
     func start_debug [ name: string ] -> none
-
-    func proc_stopped [ pid: i32 ] -> bool
-
     func attach_appview [ av: AppView, pid: i32 ]
-
     func attach_work [ arg: object :: o: orbiter ]
 
     func sync_volume []
-
-    func vol_spectrum []
 
     func active_app [] -> AppView
 
     func find_volume [] -> VolumeSlider
 
-    func dbg_key [ av: AppView ] -> string
+    # Each instance has its own debugger.
+    func dbg_key [ av: AppView ] -> string [ '{av.app_mod}#{av.iid}' ]
 
     func attach_publish []
 
     func sync_breakpoints [ d: dbg, mdir: string ]
 
     func breakpoints_changed []
-
-    func dbg_on_stdout [ buf: iobuffer ] -> Au
-    func dbg_on_stderr [ buf: iobuffer ] -> Au
+    func dbg_on_stdout [ buf: iobuffer ] -> Au [ null ]
+    func dbg_on_stderr [ buf: iobuffer ] -> Au [ null ]
     func dbg_on_break [ cur: cursor ] -> Au
 
     func apply_break [ src_name: string, ln: i32, col: i32 ]
@@ -1357,9 +1291,7 @@ element orbiter : trinity # implements compiler
     public func on_overlay [ cv: Canvas ]
 
     func stop_debug [ mod: string ]
-
     func app_pause_toggle [ av: AppView ]
-
     func inst_reg [] -> Instances
 
     func add_instance [ av: AppView ]
@@ -1372,7 +1304,6 @@ element orbiter : trinity # implements compiler
     func instances_of [ p: path ] -> vec AppView
 
     func rec_start [ av: AppView, file: path ]
-
     func rec_stop []
 
     func world_rect [ e: element ] -> rect
@@ -1380,17 +1311,12 @@ element orbiter : trinity # implements compiler
     func over_chord [ k: string ] -> bool
 
     func over_chord_held [ k: string ] -> bool
-
     func over_take [ mod: string, word: string ]
-
     func over_tick []
-
     public func over_hide [ cancel: bool ]
-
     func screen_image [] -> Image
 
     public func system_line [ line: string ]
-
     func gaze_forward [ prop: string, words: string ]
 
     func arg_word [ s: string ] -> string
@@ -1402,41 +1328,27 @@ element orbiter : trinity # implements compiler
     func job_dir [ mod: string ] -> path
     func job_start [ mod: string, jn: string ]
     func job_stop [ mod: string, jn: string ]
-
     public func file_drop [ f: path ]
-
     public func agent_cards [ ae: AppEntry ] -> vec AppEntry
-
     public func home_title [ nm: string ] -> string
-
     func titles_tick []
-
     public func agent_card_pick [ ae: AppEntry, pi: i32 ]
-
     public func is_agent_app [ ae: AppEntry ] -> bool
-
     public func contained [ ae: AppEntry ] -> vec path
-
     public func shots_toggle [ mod: string ]
 
     func rec_tick []
 
     func instance_by [ iid: i32 ] -> AppView
-
     func adopt_live_slots []
-
     func inst_sid [ v: AppView ] -> string
 
     func console_cmd [ mod: string ] -> string
 
     func args_state_of [ ed: Editor ] -> file_state
-
-    func arg_new [ pn: Editor ]
-
     func flags_of [ args: string ] -> string
 
     func default_arg_of [ args: string ] -> string
-
     func default_prop [ mod: string ] -> Prop
     func default_read [ sp_: string ] -> Prop
 
@@ -1444,19 +1356,14 @@ element orbiter : trinity # implements compiler
 
     func live_arg_of [ av: AppView ] -> Prop
 
-    func live_default [ mod: string ] -> Prop
-
     func ask_default [ av: AppView ] -> bool
 
     func pick_hide []
-
     func pick_key [] -> string
-
     func pick_show [ av: AppView ]
 
     func app_pick [ pi: i32 ]
     func pick_av [] -> AppView
-
     func pick_default [ pe: Editor, launch: AppView, mod: string,
                         cur: string ]
 
@@ -1468,9 +1375,7 @@ element orbiter : trinity # implements compiler
     func release_for [ pi: i32 ] -> bool
 
     func instance_name [ av: AppView ] -> string
-
     func app_name [ av: AppView ] -> string
-
     func program_of [ av: AppView ] -> string
 
     # a program's icon file, as a desktop finds it: its .desktop (by
@@ -1486,8 +1391,6 @@ element orbiter : trinity # implements compiler
 
     func window_of [ av: AppView ] -> u64
 
-    func instance_label [ av: AppView ] -> string
-
     func pick_instance [ iid: i32, pi: i32 ]
 
     func show_instance [ iid: i32, pi: i32 ]
@@ -1501,9 +1404,7 @@ element orbiter : trinity # implements compiler
     func land_paused [ av: AppView ]
 
     func stopped_at [ av: AppView ] -> bool
-
     func stopped_view [] -> AppView
-
     func stopped_debugger [] -> dbg
 
     func asm_sync []
@@ -1513,13 +1414,12 @@ element orbiter : trinity # implements compiler
     public func module_exts [ dir: path, stem: string ] -> vec string
 
     func companion_exts [ p: path ] -> vec string
-
     func companion_path [ p: path, ex: string ] -> path
 
     func module_src_of [ ed: Editor ] -> path
 
     func show_app [ ed: Editor, src: path, fresh: bool ]
-
+    func show_app_at [ pi: i32, src: path, fresh: bool ]
     func embed_app [ ed: Editor, av: AppView ]
 
     func title_nav [ p: path, grp: vec path, has_diff: bool, win: Window,
@@ -1537,11 +1437,10 @@ element orbiter : trinity # implements compiler
                    off: bool, lit: bool, area: Region ] -> AltTab
 
     func tok_binary [ p: path ] -> bool
-
-    func tok_most [] -> i64
-
-    func tok_each [] -> i64
-
+    # When full, the index reads new files on demand.
+    func tok_most [] -> i64 [ 48 * 1024 * 1024 ]
+    # Estimate the memory per file in bytes.
+    func tok_each [] -> i64 [ 640 ]
     func tok_warm []
 
     public func on_unload [ ]
@@ -1551,51 +1450,34 @@ element orbiter : trinity # implements compiler
     func wl_tick [] -> bool
 
     func menu_sync [] -> bool
-
     func own_menu_sync [] -> bool
 
     public func widget_toggle [ mod: string ]
-
     public func widget_on [ mod: string ] -> bool
-
     func widget_pick [ i: i32, mod: string ]
-
     func widget_reorder [ i: i32, k: i32 ]
-
     func desk_beside [ w: f32 ] -> bool
-
     func desk_side [ w: f32, menu: bool ] -> f32
-
-    func desk_any [] -> bool
-
+    func desk_any [] -> bool [ desk_widgets && desk_widgets.count > 0 ]
     public func desk_agent_on [] -> bool
 
     public func plat_names [] -> vec string
-
     public func plat_agent [] -> string
 
     public func desk_pane_at [ l: f32, top: f32, r: f32 ] -> string
-
     public func desk_agent_pick [ nm: string ]
-
     func widget_ratio [ i: i32 ] -> f32
-
     func widget_icon [ ae: AppEntry ] -> AppIcon
-
     func widget_mod [ i: i32 ] -> string
 
     func adopt_widget [ av: AppView, mod: string ]
 
     func widget_remove [ i: i32 ]
-
     func widget_show [ i: i32 ]
-
     func widget_name [ i: i32 ] -> string
-
     func desk_service [ w: Window ]
 
     func mark_tabs [ e: element ] -> bool
-
     func mark_widget [ e: element, i: i32 ]
 
     func widget_view [ i: i32 ] -> AppView
@@ -1603,13 +1485,9 @@ element orbiter : trinity # implements compiler
     func sys_menu_sync [] -> bool
 
     func widget_place [ top: bool ]
-
     func widget_shown [ i: i32 ] -> bool
-
     func widget_els [ gw: f32, menu: bool ] -> Elements
-
     func desk_wheel [ dy: f32 ]
-
     func desk_col_scroll [ dy: f32, room: f32 ] -> bool
 
     func own_entry [ label: string, act: string, depth: i32 ]
@@ -1618,11 +1496,8 @@ element orbiter : trinity # implements compiler
             enabled: true, check: -1 ]
 
     func own_menu [ av: AppView, shown: bool ] -> vec TrayEntry
-
     func menu_words [ id: string ] -> string
-
     func prop_live [ q: Prop ] -> bool
-
     func own_pick [ e: TrayEntry ]
 
     func copy_shot [ av: AppView ]
@@ -1636,63 +1511,42 @@ element orbiter : trinity # implements compiler
 
     func orb_mode [] -> bool
     func desk_menu_open []
-
     func desk_menu_at [ mt: MenuTop ]
 
     func sys_room [] -> f32
-
     func sys_area [ top: f32 ] -> string
-
-    func sys_x [] -> f32
-
     func menu_open_at [ mt: MenuTop, same: bool ]
-
     func bar_drawer_up [] -> bool
-
     func menu_hover [ mt: MenuTop ]
-
     func drawer_toggle [ kind: string, same: bool ]
 
     func con_find_edit [ e: element ]
 
     func filter_focus_take [ w: Window ]
-
     func filter_done [ id: string ]
 
     func editable_in [ e: element ] -> bool
 
     func drawer_shut []
-
     func drawer_blur [ w: Window, live: bool ] -> ReduceBlur
-
     func drawer_on [] -> bool
-
     func popup [ title: string, setting: string, rows: vec string,
                  values: vec string ]
 
     func zone_now [] -> string
-
     func zone_popup []
-
     func font_popup [ setting: string ]
 
     func drawer_els [] -> Elements
 
     func menu_page_els [] -> Elements
-
     func fold_page_els [] -> Elements
-
     func page_part [ e: TrayEntry, n: i32 ] -> string
-
-    func page_fields [ e: TrayEntry ] -> string
-
+    func page_fields [ e: TrayEntry ] -> string [ page_part[ e, 0 ] ]
     func field_name [ f: string ] -> string
-
     func fold_page_seed []
-
     public func fold_page_go []
-
-    func back_entry [ label: string ] -> TrayEntry
+    func page_head [ label: string ] -> Elements
     func dict_begin []
     func dict_listen []
     func dict_stop []
@@ -1712,7 +1566,6 @@ element orbiter : trinity # implements compiler
     func form_spec [ ae: AppEntry ] -> string
     func cfg_any [ ae: AppEntry ] -> bool
     func cfg_panel [ ae: AppEntry ] -> element
-    func shown_in_pane [ av: AppView ] -> bool
     func tray_raise [ av: AppView ]
     func win_app [ pi: i32 ] -> AppView
     func win_app_name [ av: AppView ] -> string
@@ -1723,7 +1576,6 @@ element orbiter : trinity # implements compiler
     func module_ag [ nm: string ] -> path
     func origin_of_line [ args: string ] -> path
     func cfg_els [ ae: AppEntry ] -> Elements
-
     public func app_info_pick [ i: i32 ]
 
     func folder_bytes [ dir: path ] -> i64
@@ -1735,61 +1587,40 @@ element orbiter : trinity # implements compiler
     func ease_menu [ w: Window ]
 
     func drawer_choices [] -> vec i32
-
     func bar_lead [ e: element ] -> element
-
     func bar_key_toggle []
-
     func bar_key [ ev: Event ] -> bool
-
     func globe_press []
 
     func nav_app_toggle []
-
     func nav_app_hide []
 
     func nav_driven [] -> AppView
-
     func nav_on_bar [ pi: i32 ] -> bool
-
     func nav_type_key [ ev: Event ] -> bool
-
     func nav_list_key [ ev: Event ] -> bool
-
     func nav_type_char [ ev: Event ] -> bool
-
     func nav_app_sync []
-
     func nav_app_line [ line: string ]
-
     func nav_in_pane [ pi: i32 ] -> bool
-
     func nav_target [] -> i32
-
     func nav_wait_frame []
 
     func bar_piece [ e: element ] -> bool
-
     func bar_open_piece [ e: element ] -> element
-
     func bar_step [ dir: i32 ]
-
     func bar_next [ cur: element, dir: i32 ] -> element
 
     func bar_open [ nx: element ]
-
     func drawer_step [ dir: i32 ]
-
     func drawer_enter []
 
     func sock_menu [ wn: u64 ] -> vec TrayEntry
 
     func menu_pick_side [ i: i32 ]
-
     func menu_pick [ i: i32 ]
 
     func place_window [ wn: u64 ]
-
     func win_placed [ wn: u64 ] -> bool
 
     func waits_parent [ wn: u64 ] -> bool
@@ -1797,33 +1628,22 @@ element orbiter : trinity # implements compiler
     func window_pane [] -> i32
     func full_pane [] -> i32
     func cover_of [ pi: i32 ] -> AppView
-
     func window_under [ pi: i32, gone: u64 ] -> u64
-
     func window_left [ av: AppView ] -> u64
 
     func background_of [ wn: u64 ] -> AppView
-
     func made_by [ w: u64, pid: i32 ] -> bool
 
     func pane_sheet_of [ i: i32 ] -> u64
-
     func pane_window [ i: i32 ] -> u64
-
     func parent_pid [ pid: i32 ] -> i32
 
     func run_program [ p: path, pane: i32 ]
-
     func run_line [ line: string, pane: i32 ]
-
     func run_background [ line: string, org: path ]
-
     func run_host [ line: string ]
-
     func run_startup []
-
     func service_list [] -> vec AppEntry
-
     func service_is_on [ nm: string ] -> bool
     func devices_open [ mt: MenuTop ]
     func device_connect []
@@ -1854,7 +1674,6 @@ element orbiter : trinity # implements compiler
     func bar_find_changed [ tx: string ]
 
     func service_start [ ae: AppEntry ]
-
     func service_stop [ nm: string ]
 
     func gives [ ae: AppEntry ] -> bool
@@ -1866,6 +1685,7 @@ element orbiter : trinity # implements compiler
     func sense_far [] -> string
     func sense_ssh [ dev: string ] -> string
     func sense_ssh_with [ dev: string, more: string ] -> string
+    func sense_control [ dev: string ] -> string
     func sense_tunnel [ dev: string ] -> string
     func sense_tunnel_up [ dev: string ] -> bool
     func sense_lease [ dev: string, ae: AppEntry ]
@@ -1873,15 +1693,10 @@ element orbiter : trinity # implements compiler
     func sense_tick []
 
     func service_toggle [ nm: string ]
-
     func service_running [ ae: AppEntry ] -> bool
-
     func service_cmd [ nm: string, verb: string ]
-
     func services_adopt []
-
     func startup_of [ module: string ] -> string
-
     func opens_exts [ mod: string ] -> vec string
 
     func find_in_file [] -> bool
@@ -1889,34 +1704,25 @@ element orbiter : trinity # implements compiler
     func run_find_in_files []
 
     func find_has_hits [] -> bool
-
     func find_step []
-
     func find_done []
-
-
+    func search_editor [ fallback: i32 ] -> Editor
+    func run_replace []
     func str_replace_all [ s: string, find: string,
-                           rep: string ] -> string                                     
-    func run_replace []                                                                                         
-    func replace_in_pane [ q: string,
-                           r: string ]                                                               
+                           rep: string ] -> string
+    func replace_in_pane [ q: string, r: string ]
     func replace_in_hits [ q: string, r: string ]
-
     func next_match []
 
     func find_file_next []
-
     func reveal_match [ ed: Editor, row: i32, col: i32 ]
-
     func glob_pass [ e: path ] -> bool
 
     func tree_mtime [ dir: path ] -> i64
 
     func tok_pass [ key: string, mt: i64, content: string,
                     query: string ] -> bool
-
     func scan_file_hits [ p: path, q: string ]
-
     func search_pane [] -> string
 
     func ensure_views []
@@ -1929,11 +1735,7 @@ element orbiter : trinity # implements compiler
     func pane_key [ i: i32 ] -> string
 
     func panes_el [] -> element
-
     func split_rect [ e: element ] -> rect
-
-    func pane_spot [ pi: i32 ] -> rect
-
     public func pane_below [ pi: i32 ] -> bool
 
     func title_at [ i: i32 ] -> element
@@ -1941,13 +1743,10 @@ element orbiter : trinity # implements compiler
     func ensure_scenes []
 
     func scene_list [] -> vec string
-
     public func scene_catalog_revision [] -> i64
-
     func scene_name [] -> string
 
     public func install_name_of [ m: string ] -> string
-
     public func module_lib [ ln: string ] -> path
 
     func scene_module_ensure [ nm: string ]
@@ -1958,8 +1757,7 @@ element orbiter : trinity # implements compiler
 
     func galaxy_element [] -> element
 
-    func mirrors_on [] -> bool
-
+    func mirrors_on [] -> bool [ set_mirrors == 'on' ]
     func mirror_source [ w: Window ]
 
     func scene_loaded [] -> string
@@ -1969,15 +1767,10 @@ element orbiter : trinity # implements compiler
     public func dialog_cancel []
 
     public func scene_choose [ nm: string ]
-
     public func scene_spec [] -> string
-
     func solid_paint []
-
     func solid_ground [ cv: Canvas ]
-
     public func solid_take [ v: string, keep: bool ]
-
     func scene_prop_apply [ e: element, nm: string, v: string ]
 
     func push_live [ lp: LaunchPanel, av: AppView, only: element ]
@@ -1989,33 +1782,20 @@ element orbiter : trinity # implements compiler
     func find_el [ e: element, id: string ] -> element
 
     func take_closed [ id: string ] -> bool
-
     func pane_add []
-
     func close_pane [ pi: i32 ]
-
     func pane_lists_drop [ pi: i32 ]
-
     func free_drop [ pi: i32 ]
-
     func pane_of [ e: element ] -> Editor
-
     func pane_index_of [ e: element ] -> i32
-
     func pane_at [ i: i32 ] -> Editor
 
     func project_root [] -> path
-
     func file_changes [ p: path ] -> FileChg
 
-    func do_commit [ cmsg: string, push: bool ]
-
-    func vec_has [ v: vec string, x: string ] -> bool
- 
     func sys_up [] -> bool
 
     func list_focused [] -> bool
-
     public func navigate [ dir: i32 ] -> bool
 
     func run_search []
@@ -2025,7 +1805,6 @@ element orbiter : trinity # implements compiler
     func newfile_view [ t: element ] -> EditorView
 
     func open_file [ p: path ]
-
     public func bind_pane [ p: path, pi: i32 ]
 
     func band_mod_of [ ed: Editor ] -> string
@@ -2033,19 +1812,14 @@ element orbiter : trinity # implements compiler
     func pick_deliver [ p0: path ] -> bool
 
     func share_into [ av: AppView, p: path ] -> string
-
     func share_console [ dir: string ]
 
     func portal_deliver [ p0: path ] -> bool
-
     func portal_pick []
-
     func portal_saving [] -> bool
 
     func open_in_pane [ p: path, pi: i32 ]
-
     public func open_new_tab [ p: path ] -> bool
-
     public func open_at [ fp: path, lno: i32, col: i32 ] -> bool
 
     # a hosted app's build failed: its log's first error is the band's
@@ -2061,15 +1835,12 @@ element orbiter : trinity # implements compiler
     func jump_to_error [ logpath: string ]
 
     func err_is_own [] -> bool
-
     public func err_text_for [ p: path ] -> string
-
-    public func err_line_no [] -> i32
+    public func err_line_no [] -> i32 [ err_line ]
 
     public func goto_error []
 
     func open_at_line [ p: path, pi: i32, to_line: i32 ]
-
     func force_update []
 
     func set_pane_view [ ed: Editor, nm: string ]
@@ -2086,12 +1857,6 @@ element orbiter : trinity # implements compiler
 
     func exit_finder []
 
-    func set_active [ idx: i32 ]
-
-    func sync_tabs []
-
-    func sync_active []
-
     public func pad[ n:i32 ] -> string
 
     public func on_inspect [ hits: vec StyleHit ]
@@ -2100,57 +1865,47 @@ element orbiter : trinity # implements compiler
 
     func drawer_keeps [ t: element ] -> bool
 
+    func queue_args [ field: element ]
+    func store_args [ field: element, ed: Editor ]
+    func run_press [ ev: Event, name: string ] -> bool
+    func bar_press [ ev: Event, name: string ] -> bool
     func on_press [ ev: Event ]
 
     func on_drop [ ev: Event ]
-
     func on_char [ ev: Event ]
-
     func on_key [ ev: Event ]
     
     public func tick [ w: Window ]
-
     func main_els [] -> Elements
 
     func grips_of [ t: Elements, i: i32, x: f32, y: f32, w: f32,
                     h: f32 ]
-
     func grip_sides [] -> vec i32
 
     func nav_full [] -> bool
 
     func pane_order [] -> vec i32
-
     func tree [] -> PaneNode
-
     func tree_set [ t: PaneNode ]
-
     func seq_set [ sq: vec i32 ]
-
     func seq_flat [] -> vec i32
-
     func split_side [ pi: i32, right: bool ] -> bool
 
     func split_half [ pi: i32 ] -> bool
-
     func seam_of [ t: element ] -> bool
 
     func swap_side [ pi: i32, right: bool ] -> bool
 
     public func viewer_unshown [ p: path ] -> AppView
-
     func pane_showing [ av: AppView ] -> i32
 
     func any_docked [] -> bool
 
     func free_ids [] -> vec string
-
     func free_at [ i: i32 ] -> i32
-
     func pane_floats [ i: i32 ] -> bool
-
     func raise_pane [ i: i32 ]
-
+    func focus_title_pane [ i: i32 ]
     func pull_free [ i: i32, pv: element ]
 
     func move_free [ i: i32, dx: f32, dy: f32 ]
@@ -2158,7 +1913,6 @@ element orbiter : trinity # implements compiler
     func fit_free [ i: i32, by_h: bool ]
 
     func fixed_win [ i: i32 ] -> bool
-
     func fit_fixed [ i: i32 ]
 
     func fade_nav [ w: Window ]
@@ -2176,10 +1930,8 @@ element orbiter : trinity # implements compiler
     func drop_free [ i: i32 ]
 
     func pane_views [] -> Elements
-
     func tree_els [ n: PaneNode, t: Elements, docked: Elements,
                     key: string, down: bool ]
-
     func tree_shows [ n: PaneNode, docked: Elements ] -> bool
 
     func hover_tip [ e: element ] -> string
@@ -2187,43 +1939,34 @@ element orbiter : trinity # implements compiler
     func pane_instance [ pi: i32 ] -> AppView
 
     func minimize [ pi: i32 ]
-
     public func pane_hidden [ pi: i32 ] -> bool
 
     func fade_of [ pi: i32 ] -> f32
 
     func pane_out [ pi: i32 ] -> bool
-
     func pane_gone [ pi: i32 ] -> bool
 
     func ease_fade [ w: Window ]
 
     public func grp_of [ pi: i32 ] -> i32
-
     func grp_set [ pi: i32, g: i32 ]
-
     public func grp_members [ g: i32 ] -> vec i32
-
     func hide_now [ pi: i32 ]
-
     func show_now [ pi: i32 ]
-
     func take_place [ nw: i32, old: i32 ]
-
     public func grp_show [ b: i32 ]
-
     public func grp_join [ mv: i32, onto: i32 ]
 
     func dock_choose [ pi: i32 ]
 
     public func grp_leave [ gone: i32, free_at_pointer: bool ]
-
     public func tab_drop [ pi: i32 ]
     public func tab_hold [ q: i32 ]
     func win_size []
     public func embed_at [ pi: i32, av: AppView ]
     public func pane_place [ e: element ] -> i32
     public func pane_av [ pi: i32 ] -> AppView
+    public func front_app [ pi: i32 ] -> AppView
     public func pane_live [ pi: i32 ] -> bool
     public func pane_searches [ pi: i32 ] -> bool
     public func pane_show_app [ pi: i32, av: AppView ]
@@ -2271,17 +2014,14 @@ element orbiter : trinity # implements compiler
     func con_drag_frame []
 
     public func drop_kind [ m: vec2f, pi: i32 ] -> i32
-
     public func drop_hint [ m: vec2f, pi: i32 ] -> rect
 
     func docked_beside [ pi: i32 ] -> bool
-
     func tree_docked [ n: PaneNode ] -> bool
 
     func dock_edge [ pi: i32, side: i32 ]
 
     func relay_keep []
-
 
     func relay_drop [ pi: i32 ]
 
@@ -2290,46 +2030,26 @@ element orbiter : trinity # implements compiler
     func take_empty [ pi: i32, hit: i32 ]
 
     func dock_settle [ dp: i32, side: i32 ]
-
     func dock_full [ pi: i32 ]
 
     func tab_dock [ pi: i32 ]
-
     func pane_hit [ q: i32, m: vec2f ] -> bool
-
     public func pane_label [ pi: i32 ] -> string
-
     func tab_title [ pi: i32 ] -> string
-
     func unhide [ pi: i32 ]
-
     func minimized_iid [ iid: i32 ] -> bool
-
     func mini_forget [ iid: i32 ]
-
     func mini_restore [ iid: i32 ] -> bool
-
     func mini_show []
-
     func hide_window [ w: u64 ]
 
     func dock_run_click [ iid: i32 ]
-
     public func pin_dock [ ae: AppEntry ]
-
     func dock_program_click [ p: path ]
-
     func task_title [ av: AppView ] -> string
-
-    func run_failed [ av: AppView ] -> bool
-
     func pin_key_of [ av: AppView ] -> string
-
     func dock_pin [ ps: string ] -> bool
     func pin_facts [ ps: string ] -> string
-
-    func plain_folder [ p: path ] -> bool
-
     func dock_launch [ dir: path, fresh: bool ]
     func task_pop_pick [ act: string :: o: orbiter ] -> none
     func stack_pop_pick [ act: string :: o: orbiter ] -> none
@@ -2347,45 +2067,30 @@ element orbiter : trinity # implements compiler
     func task_pop_quit [ :: o: orbiter ] -> none
 
     public func card_pop_open [ ae: AppEntry, pi: i32 ]
-
     func card_pop_items [] -> vec PopItem
-
     func made_file [ ae: AppEntry ] -> bool
-
     func card_pop_pick [ act: string :: o: orbiter ] -> none
-
     func card_pop_quit [ :: o: orbiter ] -> none
-
     func card_pop_do []
 
     func scene_menu []
-
     func scene_menu_pick [ i: i32 ]
-
     func scene_marks [] -> vec string
 
     func app_step [ src: path ] -> bool
-
     func launch_pane [ src: path ] -> i32
 
     public func on_release [ ev: Event ]
 
     func unit_px [] -> f32
+        return (fc > 0.0) ? fc : 22.0 * ux_unit[ ux ]
 
-    func dock_w [] -> f32
-
-    func menu_w [] -> f32
-
-    func globe_w [ pi: i32 ] -> f32
-
-    func home_button [ ar: Region, bar: bool ] -> element
+    func dock_w [] -> f32 [ 2.39 * unit_px[] ]
 
     func side_sync []
 
     func system_on [] -> bool
-
     func system_els [] -> Elements
-
     func bar_build [] -> string
 
     func pane_browsing [ pi: i32 ] -> bool
@@ -2395,9 +2100,7 @@ element orbiter : trinity # implements compiler
                      code: bool, x0: f32, xr: f32, uu: f32 ] -> f32
 
     func crumb_hover [ bc: BarCrumb ]
-
     func crumb_press [ bc: BarCrumb ]
-
     func drawer_anchor [ e: element ]
 
     func win_left [ pi: i32 ] -> f32
@@ -2405,19 +2108,16 @@ element orbiter : trinity # implements compiler
     func name_sort [ ns: vec string ] -> vec string
 
     func crumb_open [ at: string, x: f32 ]
-
-    func right_w [] -> f32
+    func right_w [] -> f32 [ batt_w[] + end_w[] ]
 
     func end_w [] -> f32
-
-    func signal_here [] -> bool
+    func signal_here [] -> bool [ phone_here[] && modem_shared[].ready ]
 
     func phone_here [] -> bool
 
     func open_phone []
 
     func menus_of [ pi: i32 ] -> vec TrayEntry
-
     func bar_pane [] -> i32
 
     func strip_els [ pi: i32, w: f32 ] -> Elements
@@ -2430,12 +2130,9 @@ element orbiter : trinity # implements compiler
     func app_name_of [ pi: i32 ] -> string
 
     func window_program [ pi: i32 ] -> string
-
     func pane_empty [ pi: i32 ] -> bool
-
     func pane_close_el [ t: Elements, pi: i32, xr: f32 ] -> f32
 
-    func ed_src_of [ pi: i32 ] -> string
     func nav_here [] -> bool
     func task_h [] -> f32
     func task_els [] -> Elements
@@ -2471,6 +2168,7 @@ element orbiter : trinity # implements compiler
     func qf_frame []
     func pane_of_file [ p: path ] -> i32
     func editor_dir [] -> path
+        return path '{orbiter_root[]}/editor'
     func in_split [ pi: i32 ] -> bool
     func split_mark [ pi: i32 ]
     func task_pop_items [] -> vec PopItem
@@ -2489,41 +2187,24 @@ element orbiter : trinity # implements compiler
     func code_flip [ pi: i32 ]
     func pane_outline_el [ t: Elements, pi: i32, x: f32,
                            pre: string ] -> f32
-
     func pane_left [ pi: i32 ] -> f32
 
     public func is_app_src [ ms: path ] -> bool
 
     func pane_menu_title [] -> string
-
     func pane_menu []
 
     func file_views [ ed: Editor ] -> vec string
 
     func pane_view_press [ ed: Editor, v: string ]
-
     func pane_build [ pi: i32 ] -> f32
 
-    func pane_app [ pi: i32 ] -> string
-
-    func app_runs [ key: string ] -> vec AppView
-
     func bar_type_start []
-
-    func free_runs [] -> vec AppView
-
     func bar_title_el [ t: Elements, tt: string, x: f32, xr: f32 ]
-
     func win_title_els [ t: Elements, pi: i32, x0: f32, re: f32,
                          pre: string, navc: bool ] -> f32
 
-    func bar_app_on [] -> bool
-
-    func pane_loads [ pi: i32 ] -> bool
-
     func pane_code_file [ pi: i32 ] -> string
-
-    func pane_app_on [ pi: i32 ] -> bool
 
     func domain_of [ u: string ] -> string
 
@@ -2531,8 +2212,7 @@ element orbiter : trinity # implements compiler
 
     func url_app [ rv: AppView ] -> bool
 
-    func bar_title [] -> string
-
+    func bar_title [] -> string [ bar_title_of[ active_pane ] ]
     func bar_title_of [ pi: i32 ] -> string
 
     func nav_arrows_el [ t: Elements, pi: i32, xr: f32 ] -> f32
@@ -2542,38 +2222,26 @@ element orbiter : trinity # implements compiler
 
     func nav_mask [ pi: i32 ] -> i32
 
-    func bar_title_press []
-
     func bar_typing_end []
-
     func bar_title_apply []
-
     func title_finds [] -> bool
-
     func title_finding [] -> bool
 
     func title_find_toggle []
 
     func replace_with [] -> string
-
     func replace_one []
-
     func replace_every []
-
-    func url_entry_end [ te: element ]
 
     func title_find_end [ te: element ]
 
     func find_live []
 
     func con_flip [ pi: i32 ]
-
     func console_show [ pi: i32 ]
-
     func console_reveal [ pi: i32, key: string ]
 
     func reveal_tick []
-
     func reveal_try [ pi: i32, key: string ] -> bool
 
     func pane_inst [ pi: i32 ] -> AppView
@@ -2583,38 +2251,26 @@ element orbiter : trinity # implements compiler
     func all_log [] -> ConsoleSession
 
     func dbg_log [] -> ConsoleSession
-
     func dbg_say [ line: string ]
-
     func dbg_feed [] -> list string
-
-    func console_takes [ pi: i32 ] -> bool
-
     func console_input [ line: string, pi: i32 ]
 
     func console_agent [ line: string, pi: i32 ]
-
     func con_log_line [ pi: i32, text: string ]
 
-    func con_agent_status [ rest: string ]
-
+    func agent_status [ rest: string ]
+    func con_agent_status [ st: string, tx: string ]
     func gear_press [ pi: i32, shift: bool ]
-
     func ide_on [ pi: i32 ] -> bool
-
     func ide_els [ pi: i32 ] -> Elements
-
     func ide_body [ pi: i32, op: string ] -> Elements
 
     func debug_bar_els [ pi: i32, fh: f32 ] -> Elements
 
     func agent_choices [] -> vec string
-
     func dbg_run [ line: string ]
 
-
     func con_agent_of [ pi: i32 ] -> string
-
     func con_agent_set [ pi: i32, nm: string ]
 
     func app_entries [] -> vec AppEntry
@@ -2632,9 +2288,7 @@ element orbiter : trinity # implements compiler
         return ''
 
     func can_delete [ ae: AppEntry ] -> bool
-
     func can_pull [ ae: AppEntry ] -> bool
-
     func built_now [ ae: AppEntry ] -> bool
 
     func on_home [ ae: AppEntry ] -> bool
@@ -2642,13 +2296,10 @@ element orbiter : trinity # implements compiler
     func app_delete [ ae: AppEntry ]
 
     func store_needs [ ae: AppEntry ] -> bool
-
     func store_login [ ae: AppEntry ]
 
     func fold_now [] -> MenuSource
-
     func fold_of [ nm: string ] -> MenuSource
-
     func fold_refresh [ w: Window ]
 
     public func launch_args [ pi: i32, mod: string, args: string ]
@@ -2658,153 +2309,99 @@ element orbiter : trinity # implements compiler
     func store_relist [ ae: AppEntry ]
 
     func store_has [ store: string ] -> bool
-
     func store_apps [ store: string, group: string ] -> vec AppEntry
-
     func store_poll []
-
     func store_files [ dir: string ] -> string
 
     func app_up [ av: AppView ] -> bool
-
     func run_of [ src: path ] -> string
-
     func this_arch [] -> string
-
     func runs_here [ m: path ] -> bool
 
     func featured_names [] -> vec string
 
     func login_wait [] -> bool
-
     func login_load []
-
     func login_edit [ e: element, ev: Event ]
-
     func login_try []
 
     func close_window [ wv: u64 ]
 
     func close_check []
 
-    func quit_pane_app [] -> bool
-
+    func quit_pane_app [] -> bool [ quit_app_in[ active_pane ] ]
     func quit_app_in [ pi: i32 ] -> bool
 
     func home_choices [] -> vec string
-
     func home_names [] -> vec string
-
     func home_pick_agent [ p: string ] -> string
-
     func home_pick_model [ p: string ] -> string
-
     public func home_state_of [ an: string ] -> string
-
     func home_session [ nm: string ] -> ConsoleSession
-
     func home_model_of [ nm: string ] -> string
-
     func home_waiting [ nm: string ] -> bool
-
     func home_doing_of [ nm: string ] -> string
-
     func home_writing [ nm: string ] -> bool
-
     func home_end [ nm: string ]
 
     func home_start [ an: string, model: string ]
-
     func home_launch [ nm: string, an: string, model: string,
                        session: string ]
-
     func home_launch_at [ nm: string, an: string, model: string,
                           session: string, root: string,
                           prompt: string ]
 
     func app_session_new [ pi: i32, pick: string ] -> string
-
-    func app_agent_menu [ pi: i32 ]
-
     func app_session_end [ nm: string ]
-
     func con_enter_tick []
-
     func app_sessions [ pi: i32 ] -> vec string
-
     func app_context [ pi: i32, root: string ] -> string
-
     func pane_mod [ pi: i32 ] -> string
-
     func pane_mod_src [ pi: i32 ] -> path
 
     func home_first [ an: string ] -> string
-
     func home_new [ pick: string ] -> string
-
     func home_in_pane [ nm: string, pi: i32 ]
 
     func agent_menu [ cur: string ] -> vec TrayEntry
 
     func home_keep []
-
     func home_seen [] -> bool
-
     func home_toggle []
-
     func apps_typing [] -> bool
-
     func desk_press [ t: element ]
 
     func in_desk [ f: element ] -> bool
-
     func code_of [ ae: AppEntry ] -> path
 
     func apps_code [ pi: i32, ae: AppEntry ]
-
     func apps_pick [ pi: i32, ae: AppEntry ]
 
-    func install_start [ ae: AppEntry, clean: bool ]
-
+    func install_start [ ae: AppEntry, clean: bool, refresh: bool ]
     func install_cancel [ ae: AppEntry ]
-
     func install_at [ nm: string ] -> i32
-
     func host_press [ ae: AppEntry ]
-
     func host_mapped [ wn: u64 ]
 
     func host_poll []
-
     func host_since [ ae: AppEntry ] -> i64
-
     func svc_at [ name: string ] -> i32
-
     func svc_of_agi [ f: path ] -> i32
-
     func svc_wake [ ae: AppEntry ]
-
     func svc_poll []
-
     func svc_word [ ae: AppEntry ] -> string
-
     func install_word [ ae: AppEntry ] -> string
 
-
     func install_frac [ ae: AppEntry ] -> f32
-
     func install_poll []
-
     func build_poll []
 
     func on_builds [ changed: Au :: o: orbiter ] -> none
 
     func build_state [ f: path, nm: string ] -> f32
-
     func build_frac [ nm: string ] -> f32
 
     func import_count [ nm: string ] -> i32
-
     func import_count_of [ nm: string ] -> i32
 
     func log_tail [ fp: string, n: i32 ] -> string
@@ -2817,41 +2414,32 @@ element orbiter : trinity # implements compiler
     func num_text [ v: f32 ] -> string
 
     func rec_sources [] -> vec AppView
-
     func rec_settings [] -> vec Prop
 
     func sound_body [] -> Elements
-
     func sound_sync []
-
     func display_body [] -> Elements
-
-    func services_body [] -> Elements
-
     func keyboard_body [] -> Elements
 
     func text_settings [] -> vec Prop
 
     func font_file [ family: string, weight: i32 ] -> string
-
     func fonts_apply [ w: Window ]
 
     func setting_props [ tab: string ] -> vec Prop
 
     func rec_toggle []
-
     func rec_source [] -> AppView
-
-    func rec_deliver [ p0: path ] -> bool
+    func record_file [ target: path ]
 
     func app_file [ av: AppView ] -> string
-
     func save_ask [ av: AppView ]
-
-    func save_deliver [ p0: path ] -> bool
+    func save_field [] -> bool
+    func save_dialog [ kind: string, ed: Editor, src: path,
+                       name: string ]
+    func save_deliver [ target: path ] -> bool
 
     func rec_qp_name [] -> string
-
     func rec_setting_set [ name: string, v: string ] -> bool
 
     func panel_settings [ tab: string ] -> vec Prop
@@ -2872,7 +2460,7 @@ element orbiter : trinity # implements compiler
         un : f32 unit_px[]
         ch : f32 [ round[ 1.1 * un ] ]
         gap : f32 [ round[ 0.3 * un ] ]
-        pad : f32 [ round[ 0.3 * un ] ]
+        pad : gap
         chips : Elements []
         y : f32 [ pad ]
         n : i32 [ (props) ? props.count : 0 ]
@@ -2897,13 +2485,23 @@ element orbiter : trinity # implements compiler
             chips[ '{pre}row_{r}' ] = element [ elements: row,
                 area: Region [ 'l{pad}px t{y}px r{pad}px h{ch}px' ] ]
             y += ch + gap
-            # long choices: one under another, a row each
-            if [ opened && chip_wide[ opened ] ]
-                for [ k: i32 0, k < opened.stops.count, k += 1 ]
-                    sv : string opened.stops[ k ]
-                    chips[ '{pre}opt_{opened.ident}_{k}' ] = RoundTab [
-                        buttons: vec string [] [
-                            '{pre}opt_{opened.ident}_{k}' ],
+            if [ opened ]
+                wide : chip_wide[ opened ]
+                opts : (wide) ? chips : Elements []
+                ns : opened.stops.count
+                for [ k: i32 0, k < ns, k += 1 ]
+                    sv : opened.stops[ k ]
+                    key : '{pre}opt_{opened.ident}_{k}'
+                    box : 'l{pad}px t{y}px r{pad}px h{ch}px'
+                    if [ wide ] y += ch + gap
+                    el
+                        lp : f32 [ 100.0 * k / ns ]
+                        rp : f32 [ 100.0 * (ns - k - 1) / ns ]
+                        gl : f32 [ (k > 0) ? gap * 0.25 : 0.0 ]
+                        gr : f32 [ (k < ns - 1) ? gap * 0.25 : 0.0 ]
+                        box = 'l{lp}%+{gl}px t0 r{rp}%+{gr}px b0'
+                    opts[ key ] = RoundTab [
+                        buttons: vec string [] [ key ],
                         icon_ids: vec string [] [ '_text' ],
                         labels: vec string [] [ sv ],
                         label_font: 'fonts/BarlowCondensed-Regular.ttf',
@@ -2911,35 +2509,12 @@ element orbiter : trinity # implements compiler
                         seg_radius: ch * 0.5, use_spacing: false,
                         rest_fill: rgba [ '#0000' ],
                         sel_mask: (sv == opened.value) ? 1 : 0,
+                        area: Region [ box ] ]
+                if [ !wide ]
+                    chips[ '{pre}opts_{r}' ] = element [ elements: opts,
                         area: Region [
                             'l{pad}px t{y}px r{pad}px h{ch}px' ] ]
                     y += ch + gap
-                opened = null
-            if [ opened ]
-                ns : i32 [ opened.stops.count ]
-                opts : Elements []
-                for [ k: i32 0, k < ns, k += 1 ]
-                    sv : string opened.stops[ k ]
-                    lp : f32 [ 100.0 * f32[ k ] / f32[ ns ] ]
-                    rp : f32 [ 100.0 * f32[ ns - k - 1 ] / f32[ ns ] ]
-                    gl : f32 [ (k > 0) ? gap * 0.25 : 0.0 ]
-                    gr : f32 [ (k < ns - 1) ? gap * 0.25 : 0.0 ]
-                    opts[ '{pre}opt_{opened.ident}_{k}' ] = RoundTab [
-                        buttons: vec string [] [
-                            '{pre}opt_{opened.ident}_{k}' ],
-                        icon_ids: vec string [] [ '_text' ],
-                        labels: vec string [] [ sv ],
-                        label_font: 'fonts/BarlowCondensed-Regular.ttf',
-                        label_px: 0.5 * ch, manual: true,
-                        seg_radius: ch * 0.5, use_spacing: false,
-                        rest_fill: rgba [ '#0000' ],
-                        sel_mask: (sv == opened.value) ? 1 : 0,
-                        area: Region [
-                            'l{lp}%+{gl}px t0 r{rp}%+{gr}px b0' ] ]
-                chips[ '{pre}opts_{r}' ] = element [ elements: opts,
-                    area: Region [
-                        'l{pad}px t{y}px r{pad}px h{ch}px' ] ]
-                y += ch + gap
             r += per
         chips_h = y + pad - gap
         return chips
@@ -2947,47 +2522,40 @@ element orbiter : trinity # implements compiler
     func side_view [ tab: string, body: string ] -> Elements
 
     func batt_w [] -> f32
-
+        return (batt.here[]) ? 2.6 * unit_px[] : 0.0
     func light_sync []
-
     func light_row [ t: Elements, l: string ] -> f32
 
     func system_menu_els [] -> Elements
 
-    func agent_maker [ an: string ] -> string
 
 
-
+    # The task bar and switcher exclude hidden tray apps.
     public func running_apps [] -> vec AppView
+        return inst_reg[].running[]
 
     public func switcher_pick [ iid: i32 ]
-
     public func switcher_shut []
-
     public func switch_builds [] -> vec string
 
     public func build_tests [ nm: string ] -> string
-
     public func build_dismiss [ nm: string ]
-
     public func build_word [ nm: string ] -> string
 
     public func switch_log [] -> string
 
     public func sys_pick [ id: string ] -> bool
-
     public func sys_strip_els [ shift: f32 ] -> Elements
 
-    public func strip_cell [] -> f32
+    public func strip_cell [] -> f32 [ round[ dock_w[] ] ]
 
     public func sys_strip_ids [] -> vec string
 
-    public func nav_thumbs [] -> bool
+    public func nav_thumbs [] -> bool [ nav_icons || use_mobile ]
 
     func power [ again: bool ]
 
     func open_beside [ url: string ]
-
     func open_pending []
 
     public func on_frame [ w: Window ]
@@ -3001,13 +2569,11 @@ element orbiter : trinity # implements compiler
     func drawer_area [ top: f32 ] -> string
     func drawer_edge [ top: f32 ] -> string
     func menu_press_shuts [ t: element ] -> bool
-    func psave_ask [ ed: Editor ]
     func doc_title [ pi: i32 ] -> string
     func dialog_head_els [ pi: i32, w: f32 ] -> Elements
     func dialog_word [] -> string
     func pane_recording [ i: i32 ] -> bool
     func app_saves [ av: AppView ] -> bool
-    func share_rw [ av: AppView, p: path ]
     func capture_dir [] -> path
     func rec_window [ pi: i32, mic: bool ]
     func doc_shade [ pi: i32 ]
@@ -3017,25 +2583,19 @@ element orbiter : trinity # implements compiler
     func doc_height [ pi: i32 ] -> f32
     func doc_height_set [ pi: i32, hu: f32 ]
     func doc_fit [ hu: f32 ] -> f32
-
     func doc_shown [ pi: i32 ] -> f32
     func doc_ease [ pi: i32, rate: f32 ]
     func doc_shade_h [ w: f32, h: f32 ] -> f32
     func app_exts [ mod: string ] -> vec string
     func doc_pick [ p: path ]
     func recent_note [ p: path ]
-    func psave_deliver [ p0: path ] -> bool
-
     func drawer_y [ top: f32 ] -> f32
 
     func win_x [ pi: i32 ] -> f32
-
     func win_y [ pi: i32 ] -> f32
-
     func pane_top [ pi: i32 ] -> f32
 
     public func on_canvas [ cv: Canvas ]
-    	i2 : int [ 1 ]
         super.on_canvas[ cv ]
         solid_ground[ cv ]
         # disk watch runs here: layer draws skip pristine editors
@@ -3062,17 +2622,20 @@ element orbiter : trinity # implements compiler
                     el e_.ensure_caret_visible[]
                     pending_sel[i_] = vec2i [ x: -1, y: -1 ]
 
+func orb_of [ w: Window ] -> orbiter
+    return cast orbiter [ (w) ? w.app_object : null ]
+
 GitList PaneHistory
     public root : path
     public file : path
 
     func init []
         if [ !root ]
-            orb : cast orbiter [ ux.app_object ]
+            orb : orb_of[ ux ]
             if [ orb ] root = orb.project_root[]
 
     func refresh []
-        orb : cast orbiter [ ux.app_object ]
+        orb : orb_of[ ux ]
         branches : git_capture[ root, 'branch', false ]
         scope : (file) ? '-- {file.absolute[]}' : ''
         commits : git_capture[ root,
@@ -3082,7 +2645,7 @@ GitList PaneHistory
         populate[ branches, commits, chosen ]
 
     func activate [ idx: i32 ]
-        orb : cast orbiter [ ux.app_object ]
+        orb : orb_of[ ux ]
         pick : revision[ idx ]
         if [ !orb || pick.count == 0 ] return
         orb.nav.set_git_ref[ orb.nav.repo_root[], pick ]
@@ -3094,7 +2657,7 @@ GitList PaneHistory
 
     func on_key [ ev: Event ]
         if [ ev.key.state && ev.key.unicode == 256 ]
-            orb : cast orbiter [ ux.app_object ]
+            orb : orb_of[ ux ]
             ed : (orb) ? orb.pane_of[ a ] : null
             if [ ed ]
                 ed.git_on = false

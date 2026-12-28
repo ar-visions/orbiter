@@ -303,30 +303,7 @@ ModelViewProject EarthShader
         float ambient = 0.01;
         vec3  final   = albedo * (ambient + NdotL) + specular;
 
-        // === Optional Gamma Correction (sRGB)
-        vec3 f1 = pow(final, vec3(1.0 / 1.8));
-        vec3 f2 = pow(final, vec3(1.0 / 6.4));
-
-        float NdotV = max(0.0, pow(1.0 - dot(perturbed_normal2, view_dir), 1.0)) * 2.0;
-
-        // animated FBM-based distortion
-        float t = ubo.time * 0.2;
-        vec3  offset  = vec3(uv * 50.0, t * 0.3) * 10.0;
-        float noise_x = fbm(offset + vec3(100.0, 0.0, 0.0), 0.0);
-        float noise_y = fbm(offset + vec3(0.0, 500.0, 0.0), 0.0);
-        float noise_z = fbm(offset + vec3(0.0, 0.0,  15.0), 0.0);
-
-        vec3 distortion       = normalize(vec3(noise_x, noise_y, noise_z) * 2.0 - 1.0) * 0.06;
-        vec3 perturbed_normal = normalize(perturbed_normal2 + distortion);
-
-        float spec2 = 0.0;
-
-        // === Add tight central specular glint ===
-        spec2 += max(0.0, pow(dot(n_view, view_dir), 244.0) * 0.88);
-
-        float e = texture(elevation, v_uv).x;
-
-        vec3 earth_rgb = mix(f1, f2, spec2) + vec3(e * 2.2 * spec2) * vec3(0.8, 1.0, 0.8);
+        vec3 earth_rgb = pow(final, vec3(1.0 / 1.8));
         earth_rgb      = atmos_tint(earth_rgb, n_view, view_dir, sun_dir);
         fragColor = vec4(earth_rgb, 1.0);
     }
@@ -394,7 +371,7 @@ EarthShader OceanShader
         float fresnel = pow(1.0 - max(dot(perturbed_normal, view_dir), 0.0), 5.0);
         // gate on the true normal: a perturbed one sparkles past the terminator
         float day_s   = smoothstep(-0.02, 0.12, dot(n_view, sun_dir));
-        spec          = (spec + fresnel * 0.3) * 3.0 * day_s;
+        spec = (spec * 0.36 + fresnel * 0.3) * day_s;
 
         // === Textures ===
         const float kernel[7] = float[](
@@ -428,13 +405,7 @@ EarthShader OceanShader
         water_color -= c_amt * (0.22 * (1.0 - (2.0 * spec)));
         vec3 final = water_color * (ambient + NdotL) + s1;
 
-        float facing = max(0.0, pow(dot(n_view, view_dir), 144.0) * 0.44);
-        vec3 glint   = vec3(1.0) * facing;
-
-        float b_amt = texture(bathymetry, uv).r;
-        vec3 water_color2 = vec3(0.4, 0.4, 0.4) * b_amt;
-
-        vec4 ocean_out = mix(vec4(water_color2 + glint, w_amt), vec4(final, w_amt), 1.0 - (glint.x * 1.44));
+        vec4 ocean_out = vec4(final, w_amt);
         ocean_out.rgb  = atmos_tint(ocean_out.rgb, n_view, view_dir, sun_dir);
         fragColor      = ocean_out;
     }
@@ -651,6 +622,9 @@ enum EarthView
     aurora : 4
 
 Backdrop Earth
+    public func prepare_preview []
+        vantage = EarthView.wide
+
     # the settings it uses
     public [ Live ] vantage : EarthView [ EarthView.close ]
     public [ Live ] angle   : ViewAngle [ ViewAngle.flat ]
@@ -774,6 +748,8 @@ Backdrop Earth
         if [ vantage == EarthView.aurora ]
             if [ !sky ]
                 sky = cast AuroraNight [ place_scene[ 'AuroraNight' ] ]
+            sky.pitch = (angle == ViewAngle.flat) ? 0.6 :
+                        (angle == ViewAngle.angled) ? 0.91 : 1.22
             sky.draw[ w ]
             if [ shown != 2 && sky.target ]
                 shown = 2
@@ -802,22 +778,21 @@ Backdrop Earth
     func orbit[]
         # ux.time is KILOseconds: x64 advanced 0.016 deg a second, which
         # is slower than the per-frame jitter that used to sit under it
-        time : ux.time * 1460.0
-        if [time == 0.0]
-            time = -54.0
-        # a surface flyover: altitude above the ground, not eye
-        # distance; the ladder only goes outward
-        a_t      : f32 [ (vantage == EarthView.close) ? 0.063 :
-            (vantage == EarthView.far) ? 0.200 : 0.600 ]
+        time : 49.0 + ux.time * 1460.0
+        far_alt : f32 [ 0.43 ]
+        wide_alt : f32 [ 1.90 ]
+        a_t : f32 [ (vantage == EarthView.close) ? 0.085 :
+                    (vantage == EarthView.far) ? far_alt : wide_alt ]
         if [ e_cur == 0.0 ] e_cur = a_t
         e_cur = filter_n[ e_cur, a_t, 0.08, ux.frame_factor ]
         altitude : f32 [ e_cur ]
         eye_dist : f32 [ 1.0 + altitude ]
-        # aim, in degrees off NADIR. flat must be 0 or it points away
-        # from the planet centre and the body sits off-frame at far
-        # orbit
-        t_deg    : f32 [ (angle == ViewAngle.flat)   ? 0.0 :
-            (angle == ViewAngle.angled) ? 50.0 : 68.0 ]
+        # Follow the horizon until the whole Earth fits.
+        limb : f32 [ asin[ 1.0 / eye_dist ] ]
+        aim : f32 [ (angle == ViewAngle.flat) ? 0.0 :
+                    (angle == ViewAngle.angled) ? 0.5 : 1.0 ]
+        t_deg : f32 [ max[ 0.0, degrees[ limb ] - 20.0 ]
+                      + aim * 14.0 ]
         if [ p_cur == 0.0 && !p_set ] p_cur = t_deg
         p_set    = true
         p_cur    = filter_n[ p_cur, t_deg, 0.08, ux.frame_factor ]
@@ -839,30 +814,16 @@ Backdrop Earth
         co      : cos[ orbit_a ]
         so      : sin[ orbit_a ]
 
-        ex_l  : f32 [ 0.0 ]
-        ey_l  : f32 [ 0.0 ]
-        ez_l  : f32 [ eye_dist ]
-        fx_l  : f32 [ -sin[ tilt ] ]
-        fy_l  : f32 [ 0.0 ]
-        fz_l  : f32 [ -cos[ tilt ] ]
-        tx_l  : f32 [ ex_l + fx_l * 2.0 ]
-        ty_l  : f32 [ ey_l + fy_l * 2.0 ]
-        tz_l  : f32 [ ez_l + fz_l * 2.0 ]
-        ux_l  : f32 [ 1.0 ]
-        uy_l  : f32 [ 0.0 ]
-        uz_l  : f32 [ 0.0 ]
-
-        # rotate each vector around Y by orbit_a
-        _eye    : vec3f [  co * ex_l + so * ez_l, ey_l,
-                          -so * ex_l + co * ez_l ]
-        _target : vec3f [  co * tx_l + so * tz_l, ty_l,
-                          -so * tx_l + co * tz_l ]
-        _up     : vec3f [  co * ux_l + so * uz_l, uy_l,
-                          -so * ux_l + co * uz_l ]
-
-        _model   : mat4f.identity   []
-        _proj    : mat4f.perspective[ radians[ 60.0 ], aspect, 0.001,
-                                      10.0 ]
+        # In Wide the camera rises and faces Earth's center.
+        pull : f32 [ clamp[ (altitude - far_alt) /
+                            (wide_alt - far_alt), 0.0, 1.0 ] ]
+        lat : f32 [ tilt * pull ]
+        radius : f32 [ eye_dist * cos[ lat ] ]
+        height : f32 [ eye_dist * tan[ tilt ] * (1.0 - pull) ]
+        _eye : vec3f [ so * radius, eye_dist * sin[ lat ], co * radius ]
+        _target : vec3f [ 0.0, height, 0.0 ]
+        _up : vec3f [ 0.0, -1.0, 0.0 ]
+        _proj : globe_projection[ 60.0, aspect ]
         _view    : mat4f.look_at    [ _eye, _target, _up ]
 
         # earth no longer spins — only the optional axial tilt stays
@@ -2863,6 +2824,12 @@ MoonEarth MoonAurora
     }
 
 Backdrop Moon
+    public func prepare_preview []
+        # Sunlit ground at 08:00 UTC on 28 December 2026.
+        sky_t0 = 1798444800.0
+        vantage = OrbitView.low
+        angle = ViewAngle.angled
+
     # the settings it uses
     public [ Live ] vantage : OrbitView [ OrbitView.high ]
     public [ Live ] angle   : ViewAngle [ ViewAngle.flat ]
@@ -3272,8 +3239,9 @@ Backdrop Moon
         # the craft's route, repeating: a figure-8 low over the moon,
         # out to the earth, a lap and a half round it, and back
         # altitude in moon radii: low is ~260 km
-        a_t : f32 [ (vantage == OrbitView.low)  ? 0.15 :
-            (vantage == OrbitView.high) ? 0.30 : 0.600 ]
+        a_t : f32 [ (vantage == OrbitView.low) ? 0.15 :
+                    (vantage == OrbitView.high) ? 0.30 :
+                    (vantage == OrbitView.far) ? 0.60 : 1.25 ]
         if [ e_cur == 0.0 ] e_cur = a_t
         e_cur = filter_n[ e_cur, a_t, 0.08, ux.frame_factor ]
         ux.orbit_moving = abs[ e_cur - a_t ] > 0.0004
@@ -3522,8 +3490,9 @@ Backdrop Moon
     # along the flight, tilted down at the ground by the view's
     # angle setting
     func flight_look [ fwd: vec3f, up: vec3f ] -> vec3f
-        dn : f32 [ radians[ (angle == ViewAngle.flat) ? 18.0 :
-            (angle == ViewAngle.angled) ? 32.0 : 48.0 ] ]
+        dip : f32 [ acos[ 1.0 / (1.0 + e_cur) ] ]
+        dn : f32 [ dip + radians[ (angle == ViewAngle.flat) ? 1.0 :
+            (angle == ViewAngle.angled) ? 8.0 : 18.0 ] ]
         fu : f32 [ fwd.x * up.x + fwd.y * up.y + fwd.z * up.z ]
         fh : vec3f norm3[ vec3f [ fwd.x - up.x * fu, fwd.y - up.y * fu,
                                   fwd.z - up.z * fu ] ]
@@ -3657,5 +3626,4 @@ expect func t_earth_vantage [] -> bool
 # the pictures for orbiter's scene picker; last, after the bakes
 export func earth_thumbs []
     names : vec string [] [ 'Earth', 'Moon' ]
-    dir   : path '../{share_name}/thumbs'
-    scene_thumbs_for[ names, dir ]
+    scene_thumbs_for[ names, share_name ]

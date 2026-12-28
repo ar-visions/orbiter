@@ -176,30 +176,6 @@ func orbiter.mic_frame []
     listen_file = null
     listen_shot = null
 
-func orbiter.vol_spectrum []
-    n : i32 [ 1024 ]
-    nb : i32 [ 20 ]
-    if [ !vol_scope ]
-        vol_scope = vec f32 [ n ]
-        for [ i: i32 0, i < n, i += 1 ] vol_scope.push[ 0.0 ]
-    if [ !vol_bands ]
-        vol_bands = vec f32 [ nb ]
-        for [ i: i32 0, i < nb, i += 1 ] vol_bands.push[ 0.0 ]
-    wave : vec f32 [ n ]
-    for [ i: i32 0, i < n, i += 1 ] wave.push[ 0.0 ]
-    heard : bool [ false ]
-    active : active_app[]
-    if [ instances ]
-        for [ v: AppView ] in instances
-            if [ v.slot <= 0 || v.ended || v.held ] continue
-            if [ active && v != active ] continue
-            got : host_audio_scope[ v.slot, @vol_scope[ 0 ], n ]
-            if [ got < n ] continue
-            heard = true
-            for [ i: i32 0, i < n, i += 1 ]
-                wave[ i ] += vol_scope[ i ]
-    audio_bands[ wave, vol_bands, heard ]
-
 # the zone in use: the chosen one, else the system's
 func orbiter.zone_now [] -> string
     if [ set_zone && set_zone.count > 0 ] return set_zone
@@ -595,10 +571,6 @@ func orbiter.setting_set [ name: string, v: string ]
         host_capture_set[ mv, mm ]
     session_dirty = true
     apply_settings[ ux ]
-
-# the bar's battery: its width, 0 with none
-func orbiter.batt_w [] -> f32
-    return (batt.here[]) ? 2.6 * unit_px[] : 0.0
 
 # the system menu's light slider moved: the panel takes it, kept
 func orbiter.light_sync []

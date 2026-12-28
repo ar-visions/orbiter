@@ -45,7 +45,7 @@ element HomeView
 
     func render [] -> Elements
         t : Elements []
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ !orb ] return t
         if [ orb.home_tab == 'agent' ]
             t['agent_home'] = AgentHome [
@@ -120,9 +120,6 @@ element DeskWidget
     mutable pick_y : vec f32
     mutable pick_s : f32
 
-    func orb [] -> orbiter
-        return cast orbiter [ (ux) ? ux.app_object : null ]
-
     # Drop after widgets with centers above the pointer.
     func goal [] -> i32
         mid : f32 [ bounds.y + from + went ]
@@ -164,7 +161,7 @@ element DeskWidget
 
     public func draw [ w: Window ]
         if [ w.draw_stage != CanvasType.screen || !bounds ] return
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ !o ] return
         cv : Canvas w.screen
         oy : f32 [ (drag) ? went : 0.0 ]
@@ -299,7 +296,7 @@ element DeskWidget
         cv.set_font[ null ]
 
     func on_press [ ev: Event ]
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ !o ] return
         if [ menu ]
             if [ ev.mouse.button != 0 || !o.orb_mode[] ] return
@@ -333,12 +330,12 @@ element DeskWidget
             repaint_held[ a, false ]
             return
         if [ menu ] return
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         av : AppView (o) ? o.widget_view[ index ] : null
         if [ av ] av.view_move[ ev ]
 
     func on_release [ ev: Event ]
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ !o ] return
         if [ drag ]
             k : i32 goal[]
@@ -353,7 +350,7 @@ element DeskWidget
         if [ av ] av.view_release[ ev ]
 
     public func on_wheel [ ev: Event ]
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ !o || menu ] return
         # the widget's, or the desktop's under it: no default
         ev.no_default = true
@@ -364,20 +361,20 @@ element DeskWidget
 
     func on_key [ ev: Event ]
         if [ menu ] return
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         av : AppView (o) ? o.widget_view[ index ] : null
         if [ av ] av.on_key*[ ev ]
 
     func on_char [ ev: Event ]
         if [ menu ] return
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         av : AppView (o) ? o.widget_view[ index ] : null
         if [ av ] av.on_text*[ ev ]
 
     # the hosted app's own focus says, as a pane's
     public func takes_words [] -> bool
         if [ menu ] return false
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         av : AppView (o) ? o.widget_view[ index ] : null
         return av != null && av.app_words
 
@@ -385,9 +382,6 @@ element DeskWidget
 # across the top, the power slide at its foot; a press on its ground
 # puts it away
 element Switcher
-    func orb [] -> orbiter
-        return cast orbiter [ (ux) ? ux.app_object : null ]
-
     # its ground: the background chosen (the scene, as the screen
     # paints it under the ui), never the windows or dialogs behind
     public func draw [ w: Window ]
@@ -419,7 +413,7 @@ element Switcher
         # log above them
         rh : f32 [ round[ 231.0 * un ] ]
         sh : f32 [ round[ 64.0 * un ] ]
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         # a build chosen: its screen above the cards, console or not
         bld : string [ (o) ? o.switch_build : '' ]
         con : bool [ o && (o.switch_con || bld.count > 0) ]
@@ -461,7 +455,7 @@ element Switcher
         for [ e: element* ev.origin, e, e = e.parent ]
             if [ e inherits Console ] return
         ev.no_default = true
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ !o ] return
         f : element ev.origin
         if [ f && f inherits TButtons && f.id == 'sw_console' ]
@@ -500,9 +494,6 @@ element BuildScreen
     # the blocks' tops as drawn, and their kinds (for a tap)
     intern tops  : vec f32
     intern kinds : vec string
-
-    func orb [] -> orbiter
-        return cast orbiter [ (ux) ? ux.app_object : null ]
 
     func log_path [] -> string
         return '{install_root[]}/tmp/builds/{name}.log'
@@ -601,7 +592,7 @@ element BuildScreen
 
     public func draw [ w: Window ]
         if [ w.draw_stage != CanvasType.screen || !bounds ] return
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ !o ] return
         cv : Canvas w.screen
         un : f32 ux_unit[ ux ]
@@ -739,9 +730,6 @@ element WinRow
     # its cards in order: 'b:<module>' a build, 'a:<iid>' an app
     mutable keys : vec string
 
-    func orb [] -> orbiter
-        return cast orbiter [ (ux) ? ux.app_object : null ]
-
     func pad [] -> f32
         return round[ 24.0 * ux_unit[ ux ] ]
 
@@ -803,7 +791,7 @@ element WinRow
 
     public func tick [ w: Window ]
         # its scroll is orbiter's (it crosses a reload)
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ o && !took ]
             took  = true
             shift = o.switch_shift
@@ -835,7 +823,7 @@ element WinRow
             lift = filter_n[ lift, card_h[] * 1.6, 0.3, ux.frame_factor ]
             ux.will_animate = true
             if [ lift > card_h[] * 1.3 ]
-                host : orbiter orb[]
+                host : orb_of[ ux ]
                 if [ host ] host.close_task[ host.instance_by[ going ] ]
                 going  = -1
                 lift   = 0.0
@@ -901,7 +889,7 @@ element WinRow
 
     public func draw [ w: Window ]
         if [ w.draw_stage != CanvasType.screen || !bounds ] return
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ !o ] return
         cv : Canvas w.screen
         un : f32 ux_unit[ ux ]
@@ -1052,7 +1040,7 @@ element WinRow
         if [ !held ] return
         ev.no_default     = true
         ev.no_propagation = true
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ !o || !keys ] return
         # lifted: a fifth of its height, or a quick flick, ends it (a
         # build: put away)
@@ -1107,16 +1095,13 @@ element PowerSlide
     intern open : bool
     mutable power_svg : SVGModel
 
-    func orb [] -> orbiter
-        return cast orbiter [ (ux) ? ux.app_object : null ]
-
     # how far the knob travels
     func span [] -> f32
         return (bounds) ? max[ bounds.w - bounds.h, 0.0 ] : 0.0
 
     public func tick [ w: Window ]
         # opened is orbiter's (it crosses a reload)
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ o && o.slide_open ] open = true
         if [ grab < 0.0 && knob != goal ]
             knob = filter_n[ knob, goal, 0.2, ux.frame_factor ]
@@ -1190,7 +1175,7 @@ element PowerSlide
         ev.no_propagation = true
         p : vec2f ev.mouse.pos
         if [ open ]
-            o : orbiter orb[]
+            o : orb_of[ ux ]
             act : string [ (p.x < bounds.w * 0.5) ? 'sys_power'
                 : 'sys_restart' ]
             if [ o ] o.sys_pick[ act ]
@@ -1212,7 +1197,7 @@ element PowerSlide
         # all the way: power off and restart; short of it, back
         if [ knob >= span[] * 0.92 ]
             open = true
-            o : orbiter orb[]
+            o : orb_of[ ux ]
             if [ o ] o.slide_open = true
         el goal = 0.0
 
@@ -1235,12 +1220,9 @@ element WidgetPick
     mutable pick_y : vec f32
     mutable pick_s : f32
 
-    func orb [] -> orbiter
-        return cast orbiter [ (ux) ? ux.app_object : null ]
-
     public func draw [ w: Window ]
         if [ w.draw_stage != CanvasType.screen || !bounds ] return
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ !o ] return
         cv : Canvas w.screen
         un : f32 ux_unit[ ux ]
@@ -1284,7 +1266,7 @@ element WidgetPick
         cv.set_font[ null ]
 
     func on_press [ ev: Event ]
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ !o || !picks ] return
         ev.no_default = true
         p : vec2f ev.mouse.pos
@@ -1297,19 +1279,19 @@ element WidgetPick
 
 Control WidgetCatalog
     func init []
-        o : cast orbiter [ ux.app_object ]
+        o : orb_of[ ux ]
         if [ !o ] return
         scroll.y = o.widget_catalog_y
         scroll_goal = scroll.y
 
     func on_frame [ w: Window ]
-        o : cast orbiter [ w.app_object ]
+        o : orb_of[ w ]
         if [ !o || !o.orb_mode[] ] return
         o.widget_catalog_y = scroll.y
 
     func render [] -> Elements
         t : Elements []
-        o : cast orbiter [ ux.app_object ]
+        o : orb_of[ ux ]
         if [ !o || !bounds || bounds.w <= 0.0 ] return t
         un : f32 ux_unit[ ux ]
         gap : f32 [ round[ 10.0 * un ] ]
@@ -1354,12 +1336,9 @@ element DeskTabs
     # the widget each tab is (hidden ones have none)
     mutable tab_i : vec i32
 
-    func orb [] -> orbiter
-        return cast orbiter [ (ux) ? ux.app_object : null ]
-
     public func draw [ w: Window ]
         if [ w.draw_stage != CanvasType.screen || !bounds ] return
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ !o || !o.desk_widgets ] return
         cv : Canvas w.screen
         un : f32 ux_unit[ ux ]
@@ -1388,7 +1367,7 @@ element DeskTabs
         cv.set_font[ null ]
 
     func on_press [ ev: Event ]
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ !o || !tab_x ] return
         ev.no_default = true
         p : vec2f ev.mouse.pos
@@ -1405,12 +1384,9 @@ element AppOverlay
     focusable : true
     animated  : true
 
-    func orb [] -> orbiter
-        return cast orbiter [ (ux) ? ux.app_object : null ]
-
     public func draw [ w: Window ]
         if [ w.draw_stage != CanvasType.screen || !bounds ] return
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ !o ] return
         if [ !focused ] set_focus[]
         cv : Canvas w.screen
@@ -1430,21 +1406,21 @@ element AppOverlay
                                   h: bounds.h ] ]
 
     func on_press [ ev: Event ]
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         ev.no_default = true
         if [ o && o.over_view ] o.over_view.view_press[ ev ]
         set_focus[]
 
     func on_move [ ev: Event ]
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ o && o.over_view ] o.over_view.view_move[ ev ]
 
     func on_release [ ev: Event ]
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         if [ o && o.over_view ] o.over_view.view_release[ ev ]
 
     func on_key [ ev: Event ]
-        o : orbiter orb[]
+        o : orb_of[ ux ]
         ev.no_default = true
         if [ ev.key.state && i32[ ev.key.unicode ] == 256 && o ]
             o.over_hide[ true ]
@@ -1824,7 +1800,7 @@ element FileGhost
 
     public func draw [ w: Window ]
         if [ w.draw_stage != CanvasType.screen ] return
-        o : cast orbiter [ (ux) ? ux.app_object : null ]
+        o : orb_of[ ux ]
         if [ !o || (!o.file_drag && !o.card_drag) ] return
         # where it would land, as a carried tab shows it; a file
         # pins nowhere
@@ -1918,11 +1894,11 @@ func orbiter.card_pop_items [] -> vec PopItem
     # an app's running instances (one picked comes into view), and a
     # new one beside them, as the dock's menu has them
     if [ ae.module && ae.file && !ae.opens && !ae.agent_run ]
-        ed : Editor pane_at[ active_pane ]
+        front : front_app[ active_pane ]
         for [ v: AppView ] in inst_reg[].live_app[ ae.file ]
             it : PopItem [ icon: 'app', label: task_title[ v ],
                            act: 'inst {v.iid}' ]
-            it.on = pane_live[ active_pane ] && pane_av[ active_pane ] == v
+            it.on = front == v
             out.push[ it ]
         md : path '{ae.file}/{ae.name}.ag'
         if [ is_app_src[ md ] ]
@@ -2101,10 +2077,6 @@ func orbiter.desk_side [ w: f32, menu: bool ] -> f32
          || !desk_beside[ w ] ]
         return 0.0
     return round[ w * 0.3 ]
-
-# anything for the desktop's column: agents, then widgets
-func orbiter.desk_any [] -> bool
-    return desk_widgets && desk_widgets.count > 0
 
 # the desktop shows an agent, not its icons
 func orbiter.desk_agent_on [] -> bool
@@ -2459,38 +2431,6 @@ func orbiter.desk_merge []
         force_update[]
         return
 
-# orbiter's own button: the dock's foot, or the system bar's first
-func orbiter.home_button [ ar: Region, bar: bool ] -> element
-    # cmd anywhere, shift over it, or recording: its core red;
-    # the agent thinking: blue
-    dh : element find_el[ a, 'dock_orbiter' ]
-    if [ !dh ] dh = find_el[ a, 'sys_orbiter' ]
-    rec : bool [ mic_by_press || ux.dict_on || cmd_down
-        || (shift_down && dh && dh.hovered) ]
-    thinking : bool [ agent_state == 'busy' ]
-    # recording (or armed for it): a slight red over the dock's
-    # colour, so the state reads at a glance; thinking: blue
-    icon : string [ (rec) ? 'orbiter4_red'
-        : ((thinking) ? 'orbiter4_blue' : 'orbiter4') ]
-    # its slideout (the exchange) out, or the agent view shown:
-    # the menus' lit fill, as a menu name's
-    xup : bool [ (ux && ux.shot_ask && !ux.agent_min)
-        || (home_tab == 'agent' && home_seen[]) ]
-    tint : rgba [ (rec) ? '#ff3a3a33'
-        : ((thinking) ? '#3a8aff40'
-        : ((xup) ? '#4d3dbcaa' : '#0000')) ]
-    if [ bar ]
-        return BarHome [ buttons: vec string [] [ 'agent_note' ],
-            icon_ids: vec string [] [ icon ], manual: true,
-            rest_fill: tint, seg_radius: 0.0, use_spacing: false,
-            icon_scale: 0.605, area: ar ]
-    return DockHome [ buttons: vec string [] [ 'agent_note' ],
-        icon_ids: vec string [] [ icon ], manual: true,
-        rest_fill: tint, seg_radius: 0.0, use_spacing: false,
-        icon_scale: 0.605, area: ar ]
-
-# what a store wrote into its folder, install/stores/<store>:
-# each <name>/<name>.ag, named by its first comment line
 # a login store wants its dialog: the path its .needs names (its
 # system mounted) is not there
 func orbiter.store_needs [ ae: AppEntry ] -> bool
@@ -2883,7 +2823,6 @@ func orbiter.apps_code [ pi: i32, ae: AppEntry ]
         open_new_tab[ mf ]
         return
     active_pane = pi
-    set_active[ pi ]
     open_in_pane[ mf, pi ]
     if [ ux ] ux.restyle = true
 
@@ -2894,7 +2833,6 @@ func orbiter.apps_pick [ pi: i32, ae: AppEntry ]
     # a store's app: its line, run in a console as its store runs
     if [ ae.launch && ae.launch.count > 0 && pi >= 0 ]
         active_pane = pi
-        set_active[ pi ]
         # an address (a bookmark): the module of its scheme
         ued : Editor pane_at[ pi ]
         if [ ued && ae.launch.index_of[ '://' ] > 0
@@ -2912,7 +2850,6 @@ func orbiter.apps_pick [ pi: i32, ae: AppEntry ]
     if [ ae.host && ae.host.count > 0 && pi >= 0
          && (!ae.built || ae.built.exists[]) ]
         active_pane = pi
-        set_active[ pi ]
         host_press[ ae ]
         svc_wake[ ae ]
         run_host[ ae.host ]
@@ -2927,7 +2864,6 @@ func orbiter.apps_pick [ pi: i32, ae: AppEntry ]
         force_update[]
         return
     active_pane = pi
-    set_active[ pi ]
     # an agent's app: its first instance of the agents view here
     # (one made when it has none)
     if [ ae.module && ae.built && ae.built.exists[]
@@ -2951,7 +2887,6 @@ func orbiter.apps_pick [ pi: i32, ae: AppEntry ]
         return
     if [ ae.module && ae.built && ae.built.exists[] ]
         run_program[ ae.built, pi ]
-        edr : Editor pane_at[ pi ]
         mf : path '{ae.file}/{ae.name}.ag'
         rav : AppView pane_av[ pi ]
         if [ rav && mf.exists[] ]
@@ -2960,10 +2895,10 @@ func orbiter.apps_pick [ pi: i32, ae: AppEntry ]
             for [ an: string ] in agent_installed[]
                 if [ an == ae.name ]
                     rav.agent = agent_make[ an ]
-    el [ ae.module && (ae.built || (ae.project && !built_now[ ae ])) ]
+    el [ ae.module && !built_now[ ae ] ]
         w_ : string install_word[ ae ]
         if [ !w_ || w_ == 'failed' || w_ == 'cancelled' ]
-            install_start[ ae, false ]
+            install_start[ ae, false, true ]
     el [ ae.module ] dock_launch[ ae.file, false ]
     if [ ux ] ux.restyle = true
 

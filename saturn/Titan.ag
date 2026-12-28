@@ -236,7 +236,7 @@ Backdrop Titan
             : 1.7778 ]
         # pulled back: titan reads small with saturn owning the sky
         e_t    : f32 [ (vantage == OrbitView.low)  ? 2.60 :
-                       (vantage == OrbitView.high) ? 3.40 : 4.60 ]
+                       (vantage == OrbitView.high) ? 4.50 : 6.20 ]
         if [ e_cur == 0.0 ] e_cur = e_t
         e_cur = filter_n[ e_cur, e_t, 0.08, ux.frame_factor ]
 
@@ -270,14 +270,14 @@ Backdrop Titan
         titan.gain    = 1.15
         titan.cam_pos = vec4f [ _eye.x, _eye.y, _eye.z, 1.0 ]
 
-        # Saturn hangs huge in the sky, up and left, tidally fixed
-        s_off  : vec3f [ -8.0, -4.5, -20.0 ]
-        s_sc   : vec3f [ 10.5, 10.5, 10.5 ]
+        # Keep the outer ring in view as the camera tilts.
+        s_off : vec3f [ -11.0, 4.1 - 20.0 * p_cur, -20.0 ]
+        s_sc : vec3f [ 3.85, 3.85, 3.85 ]
         s_axis : vec4f [ 0.0, 0.0, 1.0, radians[ 26.7 ] ]
         sq     : quatf [ s_axis ]
         # tip the whole assembly toward the viewer: the ring plane
         # opens into an ellipse instead of slicing the scene edge-on
-        s_tip  : vec4f [ 1.0, 0.0, 0.0, radians[ 20.0 ] ]
+        s_tip  : vec4f [ 1.0, 0.0, 0.0, radians[ 49.0 ] ]
         sq3    : quatf [ s_tip ]
         s_spin : vec4f [ 0.0, 1.0, 0.0, radians[ ux.time * 9000.0 ] ]
         sq2    : quatf [ s_spin ]
@@ -290,12 +290,12 @@ Backdrop Titan
         saturn.model    = sm
         saturn.view     = _view
         saturn.proj     = _proj
-        saturn.gain     = 1.9
+        saturn.gain     = 1.35
         saturn.cam_pos  = vec4f [ _eye.x, _eye.y, _eye.z, 1.0 ]
         saturn.time     = ux.time * 60000.0
 
         # rings share saturn's frame: F-ring outer = 2.325x the ball
-        r_sc : vec3f [ 24.4, 0.02, 24.4 ]
+        r_sc : vec3f [ 8.95, 0.008, 8.95 ]
         rm : mat4f.identity[]
         rm = rm.translate[ s_off ]
         rm = rm.rotate   [ sq3 ]

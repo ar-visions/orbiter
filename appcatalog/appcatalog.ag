@@ -100,6 +100,22 @@ func export_words [ tx: string ] -> vec string
         if [ w.count > 0 ] words.push[ w ]
     return words
 
+func trinity_source [ src: string ] -> bool
+    if [ !src || src.index_of[ 'trinity' ] < 0 ] return false
+    for [ row: string ] in src.split[ '\n' ]
+        if [ !row.starts_with[ 'element ' ] ] continue
+        at : row.index_of[ ':' ]
+        if [ at < 0 ] continue
+        tail : row.mid[ at + 1, row.count - at - 1 ].trim[]
+        if [ tail == 'trinity' || tail.starts_with[ 'trinity ' ] ]
+            return true
+    return false
+
+expect func t_trinity_source [] -> bool
+    return trinity_source[ 'import trinity\nelement demo : trinity' ]
+        && !trinity_source[ 'import trinity\nelement ui : element' ]
+        && !trinity_source[ null ]
+
 func featured_apps [ arch: string ] -> vec AppEntry
     apps : vec AppEntry []
     for [ proj: FeaturedProject ] in featured_projects[]

@@ -49,17 +49,6 @@ func orbiter.cov_apply [ ed: Editor, src: string ]
         hits_[ l_ - 1 ] = h_
     ed.cov_hits = hits_
 
-# an instance's debugger is keyed by the instance, not its module:
-# two instances of one module each keep their own
-func orbiter.dbg_key [ av: AppView ] -> string
-    return '{av.app_mod}#{av.iid}'
-
-func orbiter.dbg_on_stdout [ buf: iobuffer ] -> Au
-    return null
-
-func orbiter.dbg_on_stderr [ buf: iobuffer ] -> Au
-    return null
-
 func orbiter.dbg_on_break [ cur: cursor ] -> Au
     if [ !cur ] return null
     log 'dbg break {cur.source}:{cur.line} t={Au.epoch_millis[]}'
@@ -239,22 +228,9 @@ func orbiter.rec_toggle []
     hm : string getenv[ 'HOME' ]
     dir : path (rec_dir) ? rec_dir : path '{hm}/Videos'
     dir.make_dir[]
-    drawer_shut[]
-    pick_field  = 'rec'
-    pick_dir    = false
-    pick_editor = pane_at[ active_pane ]
-    pick_launch = null
-    pick_exts   = vec string []
-    pick_cache  = null
-    nav.nav_root    = dir
-    focus_finder[]
-    run_search[]
-    pv : element pane_view[ active_pane ]
-    if [ pv && pv inherits EditorView ]
-        ev : EditorView pv
-        ev.newfile_enter[ null ]
-        ev.newfile_text = '{nm}-{stamp}.mp4'
-        pending_finder = active_pane
+    nav.nav_root = dir
+    save_dialog[ 'rec', pane_at[ active_pane ], null,
+        '{nm}-{stamp}.mp4' ]
 
 # the app the group records, else null: orbiter itself
 func orbiter.rec_source [] -> AppView
@@ -262,25 +238,12 @@ func orbiter.rec_source [] -> AppView
         if [ s.iid == rec_want ] return s
     return null
 
-# the navigator's answer for a take: a folder is gone into, a
-# file named starts the take there (.mp4 when it has no kind)
-func orbiter.rec_deliver [ p0: path ] -> bool
-    if [ p0 && p0.is_dir[] ]
-        nav.nav_root = p0
-        run_search[]
-        return true
-    # a taken name (shown red) is recorded over
-    if [ !p0 ] return true
-    fs : string '{p0}'
-    ex : string p0.ext[]
-    if [ !ex || ex.count == 0 ] fs = '{fs}.mp4'
-    pick_field = null
-    exit_finder[]
-    exit_find_mode[]
+func orbiter.record_file [ target: path ]
+    fs : '{target}'
+    ex : target.ext[]
+    if [ !ex || !ex.count ] fs = '{fs}.mp4'
     rec_dir = path fs.mid[ 0, fs.rindex_of[ '/' ] ]
     rec_start[ rec_source[], path fs ]
-    if [ ux ] ux.restyle = true
-    return true
 
 func orbiter.rec_qp_name [] -> string
     if [ rec_qp == RecQuality.stream ] return 'stream'
@@ -417,9 +380,6 @@ func orbiter.err_text_for [ p: path ] -> string
         return null
     return (err_msg && err_msg.count > 0) ? err_msg : 'error'
 
-func orbiter.err_line_no [] -> i32
-    return err_line
-
 # Opening the IDE stops a release build.
 func orbiter.con_flip [ pi: i32 ]
     win_size[]
@@ -470,15 +430,6 @@ func orbiter.console_sid [ pi: i32 ] -> string
         if [ ed_sessions.contains[ isid ] ] return isid
     all_log[]
     return 'ed:all'
-
-# a line typed at the console's foot: lldb's in the debugger's
-# console, else the selected app's standard input
-# a typed line has somewhere to go: the debugger, or the window's
-# running app's standard input
-func orbiter.console_takes [ pi: i32 ] -> bool
-    if [ con_dbg ] return true
-    av : AppView pane_inst[ pi ]
-    return av && !av.ended && av.slot > 0 && av.app_mod
 
 # a line into the window's console: its app's log, as typed lines
 func orbiter.con_log_line [ pi: i32, text: string ]
@@ -572,37 +523,11 @@ func orbiter.app_session_new [ pi: i32, pick: string ] -> string
     save_session[]
     return nm
 
-# the console's +: which agent and model the new session runs,
-# claude's first; the last one used first of all
-func orbiter.app_agent_menu [ pi: i32 ]
-    ch : vec string home_choices[]
-    if [ ch.count == 0 ]
-        log 'orbiter: no agent installed'
-        return
-    vals : vec string []
-    lead : vec string [] [ agent_last, 'claude' ]
-    for [ ld: string ] in lead
-        for [ c: string ] in ch
-            if [ ld && home_pick_agent[ c ] == ld
-                 && vals.index_of[ c ] < 0 ]
-                vals.push[ c ]
-    for [ c: string ] in ch
-        if [ vals.index_of[ c ] < 0 ] vals.push[ c ]
-    con_pick_pane = pi
-    agent_pop     = vals
-    # opened by orbiter's own press handling, past its shut check:
-    # the next press away shuts it
-    agent_pop_new = false
-    agent_pop_x   = (ux) ? ux.last_move.x : 0.0
-    agent_pop_y   = (ux) ? ux.last_move.y : 0.0
-    force_update[]
-
 # the agents header's popup: this app's running sessions, each
 # agent's models under its name, and the current one's end
 func orbiter.agent_pop_open [ pi: i32 ]
     con_pick_pane = pi
-    agent_pop     = vec string [] [ 'open' ]
-    agent_pop_new = false
+    agent_pop = true
     agent_pop_x   = (ux) ? ux.last_move.x : 0.0
     agent_pop_y   = (ux) ? ux.last_move.y : 0.0
     force_update[]
@@ -649,11 +574,11 @@ func orbiter.agent_pop_pick [ act: string :: o: orbiter ] -> none
     if [ act != 'end' ]
         if [ !o.ide_on[ pi ] ] o.gear_press[ pi, false ]
         o.side_off = false
-    o.agent_pop = null
+    o.agent_pop = false
     o.force_update[]
 
 func orbiter.agent_pop_quit [ :: o: orbiter ] -> none
-    o.agent_pop = null
+    o.agent_pop = false
     o.tab_pop   = null
     o.force_update[]
 
@@ -827,12 +752,8 @@ func orbiter.console_agent [ line: string, pi: i32 ]
     dict_go[]
 
 # the agent's word, as a line in the asking window's console
-func orbiter.con_agent_status [ rest: string ]
+func orbiter.con_agent_status [ st: string, tx: string ]
     if [ con_agent_pane < 0 ] return
-    sp : i32 [ rest.index_of[ ' ' ] ]
-    st : string [ (sp > 0) ? rest.mid[ 0, sp ] : rest ]
-    tx : string [
-        (sp > 0) ? rest.mid[ sp + 1, rest.count - sp - 1 ] : '' ]
     if [ st == 'sent' || st == 'idle' || st == 'description' ]
         return
     if [ st == 'diff' ]
@@ -893,7 +814,7 @@ func orbiter.ide_els [ pi: i32 ] -> Elements
             con_agent_set[ pi, cur ]
     if [ cur.count == 0 ]
         t['ide_none'] = IdeGroup [
-            label: 'no agent: pick one in the app menu (Agent…)',
+            label: 'Choose an agent by name from the app menu.',
             area: Region { l0 t0.3 r0 h1 } ]
         return t
     t['ide_body'] = element [ elements: ide_body[ pi, cur ],

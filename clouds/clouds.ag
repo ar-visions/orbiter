@@ -4071,7 +4071,7 @@ Backdrop Clouds
                     (vantage == OrbitView.high) ? 1150.0 :
                     (above) ? 5200.0 : 400.0 ]
         up_p : f32 [ (angle == ViewAngle.flat) ? 8.0 :
-                     (angle == ViewAngle.angled) ? 32.0 : 65.0 ]
+                     (angle == ViewAngle.angled) ? 14.0 : 20.0 ]
         down_p : f32 [ (angle == ViewAngle.flat) ? -4.0 :
                        (angle == ViewAngle.angled) ? -22.0 : -55.0 ]
         p_t : f32 [ (above) ? down_p : up_p ]

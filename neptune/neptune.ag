@@ -422,6 +422,7 @@ Backdrop Neptune
                 storm.id = id
                 storm.ux = ux
                 storm.vk = vk
+            storm.angle = angle
             storm.speed = speed
             storm.draw[ w ]
             # the storm is never mounted: the planet owns its picture
@@ -453,9 +454,8 @@ Backdrop Neptune
         aspect : f32 [
             (ux.height > 0) ? f32[ ux.width ] / f32[ ux.height ]
             : 1.7778 ]
-        e_t    : f32 [ (vantage == OrbitView.low)  ? 1.95 :
-                       (vantage == OrbitView.high) ? 2.55 :
-                       (vantage == OrbitView.far)  ? 3.60 : 5.20 ]
+        e_t : f32 [ (vantage == OrbitView.high) ? 8.4 :
+                    (vantage == OrbitView.far) ? 12.5 : 18.0 ]
         if [ e_cur == 0.0 ] e_cur = e_t
         e_cur = filter_n[ e_cur, e_t, 0.08, ux.frame_factor ]
         p_t    : f32 [ (angle == ViewAngle.flat)   ? 0.0 :
@@ -467,11 +467,12 @@ Backdrop Neptune
             p_cur - p_t ] > 0.001
 
         e_d    : f32 [ e_cur ]
-        _eye   : vec3f [ 0.0,  e_d * p_cur, e_d ]
+        azimuth : f32 [ radians[ 35.0 ] ]
+        _eye : vec3f [ e_d * sin[ azimuth ], e_d * p_cur,
+                       e_d * cos[ azimuth ] ]
         _tgt   : vec3f [ 0.0,  0.0,  0.0  ]
         _up    : vec3f [ 0.0, -1.0,  0.0  ]
-        _proj  : mat4f.perspective[ radians[ 55.0 ], aspect, 0.01,
-                                    90.0 ]
+        _proj : globe_projection[ 24.0, aspect ]
         _view  : mat4f.look_at    [ _eye, _tgt, _up ]
 
         # neptune turns in 16 hours: the fastest deck in the system
@@ -614,5 +615,4 @@ expect func t_neptune_vantage [] -> bool
 # the pictures for orbiter's scene picker; last, after the bakes
 export func neptune_thumbs []
     names : vec string [] [ 'Neptune' ]
-    dir   : path '../{share_name}/thumbs'
-    scene_thumbs_for[ names, dir ]
+    scene_thumbs_for[ names, share_name ]

@@ -14,7 +14,8 @@ func orbiter_tag [ name: string ] -> string
 
 func project_tag [ name: string ] -> string
     src : local_module_file[ name ]
-    if [ '{src}'.starts_with[ '{orbiter_root[]}/' ] ]
+    root : orbiter_root[].absolute[]
+    if [ '{src.absolute[]}'.starts_with[ '{root}/' ] ]
         return orbiter_tag[ name ]
     if [ featured_project[ name ] ] return 'ar-visions-{name}'
     return 'silver-{name}'
@@ -120,14 +121,10 @@ func module_file_at [ name: string ] -> path
 
 # A previous install can still list a moved module.
 func export_current [ tag: string, src: path ] -> bool
-    name : '{src}'
-    if [ !name.starts_with[ '{orbiter_root[]}/' ]
-        && !featured_project[ src.stem[] ] ] return true
     file : path '{path.path_install[]}/build/{tag}.source'
     if [ !file.exists[] ] return true
-    list : string [ file.load[ typeid[ string ], null ] ]
-    if [ !list || list.count == 0 ] return true
-    return list == '{src}' || list.starts_with[ '{src}\n' ]
+    entry : installed_source[ tag ]
+    return entry && '{entry.absolute[]}' == '{src.absolute[]}'
 
 class Project
     public name     : string

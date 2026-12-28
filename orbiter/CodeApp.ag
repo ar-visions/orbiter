@@ -97,6 +97,12 @@ func orbiter.ed_run [ ed: Editor, clean: bool ]
     av : AppView pane_av[ pi ]
     if [ !av ]
         ed_start[ ed, clean ]
+        av = pane_av[ pi ]
+        if [ !av || !av.held ] return
+    if [ av.held ]
+        av.clean_build = clean
+        set_display[ pi, av, 1 ]
+        instance_action[ ed, av, 'play' ]
         return
     if [ av.app_mod ]
         es : ConsoleSession (ed_sessions)
@@ -156,13 +162,8 @@ func orbiter.ed_start [ ed: Editor, clean: bool ]
 func orbiter.ed_rerun [ ed: Editor, clean: bool ]
     pi : i32 ed.pane_index
     av : AppView pane_av[ pi ]
-    if [ !av ]
+    if [ !av || av.held ]
         ed_run[ ed, clean ]
-        return
-    if [ av.held ]
-        av.clean_build = clean
-        set_display[ pi, av, 1 ]
-        instance_action[ ed, av, 'play' ]
         return
     av.restart*[ clean ]
 

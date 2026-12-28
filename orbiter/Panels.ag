@@ -2,7 +2,7 @@ extend orbiter
 
 Callstack PaneStack
     func on_press [ ev: Event ]
-        o : cast orbiter [ (ux) ? ux.app_object : null ]
+        o : orb_of[ ux ]
         if [ ev.mouse.button == 1 && o ]
             o.stack_pop     = true
             o.stack_pop_new = true
@@ -16,7 +16,7 @@ Callstack PaneStack
     func activate [ idx: i32 ]
         f : fr[ idx ]
         if [ !has_source[ f ] || !f.source.exists[] ] return
-        orb : cast orbiter [ ux.app_object ]
+        orb : orb_of[ ux ]
         if [ !orb ] return
         pi : orb.active_pane
         for [ e: element* a, e, e = e.parent ]
@@ -103,7 +103,7 @@ element SidePanel
     }
     func render [] -> Elements
         t : Elements []
-        orb : cast orbiter [ ux.app_object ]
+        orb : orb_of[ ux ]
         # with the system bar its toggles are in the tray: no foot bar
         sys : bool [ orb && orb.system_on[] ]
         body : string [ (sys) ? 'l0 t0 r0 b0' : 'l0 t0 r0 b1.06' ]
@@ -143,7 +143,7 @@ ColorPick SolidPick
 
     public func render [] -> Elements
         out : Elements super.render[]
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         moved : bool [ edit && (!told || told != edit) ]
         if [ orb && edit && (moved || (was != 0 && held == 0)) ]
             told = '{edit}'
@@ -200,7 +200,7 @@ Control SceneGrid
             pristine = false
 
     func on_press [ ev: Event ]
-        orb : cast orbiter [ ux.app_object ]
+        orb : orb_of[ ux ]
         i : i32 [ card_at[ ev.mouse.pos.x, ev.mouse.pos.y ] ]
         if [ orb && i >= 0 ]
             orb.scene_choose[ cards[ i ].scene ]
@@ -209,7 +209,7 @@ Control SceneGrid
 
     public func draw [ w: Window ]
         if [ w.draw_stage != CanvasType.screen || !bounds ] return
-        orb : cast orbiter [ ux.app_object ]
+        orb : orb_of[ ux ]
         if [ !orb ] return
         animated = true
         revision : i64 orb.scene_catalog_revision[]
@@ -309,7 +309,7 @@ Control AppsGrid
 
     # The grid keeps the scrollbar beside its widget column.
     func render [] -> Elements
-        orb : cast orbiter [ (ux) ? ux.app_object : null ]
+        orb : orb_of[ ux ]
         if [ !orb || !bounds ] return Elements []
         # the icons go or come back with an agent's pane, or the
         # desktop's toggle (its widgets stay)
@@ -844,7 +844,7 @@ Control AppsGrid
     func on_move [ ev: Event ]
         mx : f32 [ ev.mouse.pos.x ]
         my : f32 [ ev.mouse.pos.y ]
-        orb : cast orbiter [ ux.app_object ]
+        orb : orb_of[ ux ]
         # a file card (a drawer's) moved off its place within its
         # first second: carried, to be let go over another pane
         if [ orb && (orb.file_drag || orb.card_drag) ]
@@ -903,7 +903,7 @@ Control AppsGrid
     func on_wheel [ ev: Event ]
         if [ menu && ux.wheel_spent ] return
         if [ menu && ev.origin && ev.origin inherits DeskWidget ]
-            orb : cast orbiter [ ux.app_object ]
+            orb : orb_of[ ux ]
             if [ orb && orb.desk_beside[ bounds.w ]
                  && orb.desk_col_scroll[ ev.mouse.wheel_delta.y,
                                          bounds.h ] ]
@@ -925,7 +925,7 @@ Control AppsGrid
         # a right press on a card: its info menu
         if [ ev.mouse.button == 1 ]
             ri : i32 [ card_at[ ev.mouse.pos.x, ev.mouse.pos.y ] ]
-            iorb : cast orbiter [ ux.app_object ]
+            iorb : orb_of[ ux ]
             re_ : AppEntry entry[ ri ]
             # a card's own menu: Open, Delete, Properties
             if [ ri >= 0 && iorb && re_ && !re_.note && !re_.more ]
@@ -955,7 +955,7 @@ Control AppsGrid
         press_i = -1
         press_h = -1
         # a carried file: let go over a pane, it is dropped there
-        forb : cast orbiter [ ux.app_object ]
+        forb : orb_of[ ux ]
         if [ forb && (forb.file_drag || forb.card_drag) ]
             ff : path forb.file_drag
             ca : AppEntry forb.card_drag
@@ -970,7 +970,7 @@ Control AppsGrid
             return
         # a reorder ends where it was let go: saved, no click
         if [ drag_kind != 0 ]
-            dorb : cast orbiter [ ux.app_object ]
+            dorb : orb_of[ ux ]
             # lifted clear of its section: deleted
             del_at : i32 [ -1 ]
             if [ drag_kind == 1 && shown && dorb ]
@@ -988,7 +988,7 @@ Control AppsGrid
         # a launch is a press and its release here: another press
         # since (a control's, over the grid) opens nothing
         if [ press_click != ux.last_click_us ] return
-        orb : cast orbiter [ ux.app_object ]
+        orb : orb_of[ ux ]
         mx : f32 [ ev.mouse.pos.x ]
         my : f32 [ ev.mouse.pos.y ]
         i : i32 [ card_at[ mx, my ] ]
@@ -1141,7 +1141,7 @@ Control AppsGrid
 
     public func draw [ w: Window ]
         if [ w.draw_stage != CanvasType.screen || !bounds ] return
-        orb : cast orbiter [ ux.app_object ]
+        orb : orb_of[ ux ]
         if [ !orb ] return
         cv : Canvas w.screen
         un : f32 ux_unit[ w ]
@@ -1615,7 +1615,7 @@ Control AppsGrid
         cv.no_shadows[]
         # the orbiter menu: an app with nothing to set, its ground
         # darkened
-        dorb : cast orbiter [ ux.app_object ]
+        dorb : orb_of[ ux ]
         dae : AppEntry (orb_on) ? entry[ i ] : null
         if [ dorb && dae && !dorb.cfg_any[ dae ] ]
             cv.fill_color[ rgba [ '#000000aa' ] ]
@@ -1745,7 +1745,7 @@ Control InstancePanel
     }
 
     func render [] -> Elements
-        orb : cast orbiter [ ux.app_object ]
+        orb : orb_of[ ux ]
         if [ !orb ] return null
         pi : orb.pane_index_of[ a ]
         view : orb.pane_view[ pi ]
